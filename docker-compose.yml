@@ -24,6 +24,9 @@ services:
     image: dolthub/dolt-sql-server:latest
     container_name: pi-harness-beads-db
     restart: unless-stopped
+    environment:
+      - DOLT_ROOT_HOST=%
+      - DOLT_ROOT_PASSWORD=${BEADS_DOLT_PASSWORD:-}
     ports:
       - "127.0.0.1:${DOLT_PORT:-3308}:3306"
     volumes:
