@@ -149,11 +149,14 @@ for raw in sys.stdin:
         msg = ev.get("message") or {}
         if msg.get("role") == "assistant":
             for c in (msg.get("content") or []):
-                if isinstance(c, dict) and c.get("type") == "text" and c.get("text", "").strip():
-                    print(f"[{ts}] [assistant]\n{c[\"text\"].strip()}", flush=True)
+                if isinstance(c, dict) and c.get("type") == "text":
+                    txt = (c.get("text") or "").strip()
+                    if txt:
+                        print(f"[{ts}] [assistant]\n{txt}", flush=True)
     elif t in ("agent_end", "turn_end", "error"):
-        if ev.get("error"):
-            print(f"[{ts}] [error] {ev.get(\"error\")}", flush=True)
+        err_msg = ev.get("error")
+        if err_msg:
+            print(f"[{ts}] [error] {err_msg}", flush=True)
 ' | tee "$cycle_log"
   rc="${PIPESTATUS[0]}"
   set -e
