@@ -2,7 +2,8 @@ FROM node:22-bookworm-slim
 
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Core dev, search, lint, and Lua 5.1 (Project Zomboid) toolchain
+# Core dev, search, lint, and default proving-ground (Lua 5.1) toolchain
+# Project-specific runtimes/linters are acquired per-repo via `mise.toml` at container startup.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash \
     ca-certificates \
@@ -21,6 +22,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
 
+# Install mise (per-repo declarative toolchain manager, runs in user-space without root)
+RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh \
+    && chmod +x /usr/local/bin/mise
+
 # Install Pi coding agent, Beads (bd), and ast-grep CLI globally
 RUN npm install -g @earendil-works/pi-coding-agent @beads/bd @ast-grep/cli
 
@@ -37,21 +42,30 @@ RUN luals_arch="$( [ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "x64" )" 
 
 # Create non-root agent user and workspace (under /home/agent so bd can write work.gate.lock)
 RUN useradd -m -s /bin/bash agent \
-    && mkdir -p /home/agent/work /home/agent/.pi/agent/sessions \
+    && mkdir -p /home/agent/work /home/agent/.pi/agent/sessions /home/agent/.local/share/mise /home/agent/.cache/mise \
+    && printf '\nexport PATH="/home/agent/.local/share/mise/shims:${PATH}"\n' >> /home/agent/.profile \
+    && printf '\nexport PATH="/home/agent/.local/share/mise/shims:${PATH}"\n' >> /home/agent/.bashrc \
     && chown -R agent:agent /home/agent
+
+ENV MISE_DATA_DIR=/home/agent/.local/share/mise \
+    MISE_CACHE_DIR=/home/agent/.cache/mise \
+    PATH="/home/agent/.local/share/mise/shims:${PATH}"
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY tools/forgejo_sync.py /usr/local/bin/forgejo-sync
-RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/forgejo-sync
+COPY tools/bead_review.sh /usr/local/bin/bead-review
+COPY tools/bead_build.sh /usr/local/bin/bead-build
+COPY tools/bead_verify.sh /usr/local/bin/bead-verify
+RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/forgejo-sync /usr/local/bin/bead-review /usr/local/bin/bead-build /usr/local/bin/bead-verify
 
 USER agent
 WORKDIR /home/agent/work
 
 # Verify all required CLIs work as the non-root agent user (fail build if any missing)
-RUN for cmd in pi bd lua-language-server lua5.1 luacheck ast-grep rg fd jq shellcheck git; do \
+RUN for cmd in pi bd mise bead-review bead-build bead-verify forgejo-sync lua-language-server lua5.1 luacheck ast-grep rg fd jq shellcheck git; do \
       command -v "$cmd" >/dev/null || { echo "MISSING: $cmd" >&2; exit 1; }; \
     done \
-    && bd --version && lua-language-server --version
+    && bd --version && mise --version && lua-language-server --version
 
 # Pre-install Pi extensions into the image for the agent user
 RUN pi install npm:@mjakl/pi-subagent \

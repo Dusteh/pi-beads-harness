@@ -11,7 +11,7 @@ Target bead to decompose: `${1:-}`
    - Copy the exact `PARENT` epic ID, `Repo:` line (e.g. `Repo: admin_llm/style_framework`), `Target files`, `Goal`, `Verify`, and any downstream beads listed under `BLOCKS`.
 2. **Create 2–3 smaller, 1-file atomic child tasks under the SAME epic (`--parent <epic-id>`, NEVER `--parent <id>`):**
    - Split the parent's `Target files` and `Goal` bullets so each new child touches **at most 1 file**.
-   - Every child description MUST start with the exact same `Repo: <owner/repo>` line, followed by `Target files:`, `Goal:`, `Out of scope:`, and `Verify:` (use `lua5.1` for PZ Lua tests).
+   - Every child description MUST start with the exact same `Repo: <owner/repo>` line, followed by `Target files:`, `Goal:`, `Out of scope:`, and `Verify:` — **always keep the parent's full test suite command in every child's `Verify:`** (never strip unit tests down to a linter-only check).
    - For each created child `<child-id>`:
      - Add `decomposed-once`: `bd label add <child-id> decomposed-once`
      - Ensure it does NOT have `needs-decompose` (`bd label remove <child-id> needs-decompose 2>/dev/null || true`).

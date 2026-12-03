@@ -67,12 +67,17 @@ services:
       - ./config/models.container.json:/home/agent/.pi/agent/models.json:ro
       - ./config/settings.example.json:/home/agent/.pi/agent/settings.json:ro
       - ./config/.pi-lsp.lua.json:/home/agent/work/.pi-lsp.json:ro
+      # Persistent user-space mise toolchain cache shared across ephemeral agent containers
+      - mise-data:/home/agent/.local/share/mise
+      - mise-cache:/home/agent/.cache/mise
     networks:
       - harness-net
 
 volumes:
   forgejo-data:
   beads-dolt-data:
+  mise-data:
+  mise-cache:
 
 networks:
   harness-net:

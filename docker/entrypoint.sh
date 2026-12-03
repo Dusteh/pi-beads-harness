@@ -5,6 +5,7 @@ set -euo pipefail
 git config --global user.name "${GIT_AUTHOR_NAME:-Pi Agent}"
 git config --global user.email "${GIT_AUTHOR_EMAIL:-pi-agent@local}"
 git config --global init.defaultBranch base
+git config --global beads.role "${BEADS_ROLE:-maintainer}"
 
 # Configure non-interactive HTTP credentials for Forgejo if provided
 if [[ -n "${GIT_USER:-}" && -n "${GIT_TOKEN:-}" && -n "${GIT_REMOTE_BASE:-}" ]]; then
@@ -74,6 +75,12 @@ if m: print(m.group(1).rstrip("/"))
       if [[ ! -d "./${repo_dir}/.git" ]]; then
         echo "[entrypoint] Pre-cloning ${clone_url} -> ./${repo_dir} (from bead ${BEAD_ID})..."
         git clone "$clone_url" "./${repo_dir}" || true
+      fi
+      # Deterministic per-repo toolchain acquisition via mise (user-space, cached in named volume)
+      if command -v mise >/dev/null 2>&1 && { [[ -f "./${repo_dir}/mise.toml" ]] || [[ -f "./${repo_dir}/.mise.toml" ]] || [[ -f "./${repo_dir}/.tool-versions" ]]; }; then
+        echo "[entrypoint] Installing repo toolchain via mise for ./${repo_dir}..."
+        mise trust "./${repo_dir}" >/dev/null 2>&1 || true
+        (cd "./${repo_dir}" && mise install --yes && mise reshim) || echo "[entrypoint] WARNING: mise install failed for ./${repo_dir}" >&2
       fi
     fi
   fi

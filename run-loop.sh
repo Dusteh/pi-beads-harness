@@ -423,6 +423,34 @@ for key in ("bugs", "revs", "tasks"):
 
   if [[ -f "$timeout_flag" ]]; then
     timeout_reason="$(cat "$timeout_flag" 2>/dev/null || echo "timeout")"
+    diag_summary="$(python3 - "$cycle_log" "$(basename "$RUN_LOG")" <<'PY'
+import re, sys
+log_path, run_log_name = sys.argv[1], sys.argv[2]
+try:
+    lines = open(log_path, encoding="utf-8", errors="replace").read().splitlines()
+except OSError:
+    lines = []
+peak_ctx = 0
+last_turn = ""
+tool_lines = []
+for ln in lines:
+    m = re.search(r"\[subagent\]\s+(\w+)\s+t=(\d+)\s+ctx=(\d+)k\s*(.*)", ln)
+    if m:
+        ag, tnum, ctx_k, rest = m.group(1), m.group(2), int(m.group(3)), m.group(4).strip()
+        peak_ctx = max(peak_ctx, ctx_k)
+        last_turn = f"{ag} t={tnum} ctx={ctx_k}k"
+        if rest:
+            tool_lines.append(f"t={tnum}({ctx_k}k) {rest[:90]}")
+    elif "-> " in ln and "[" in ln:
+        tool_lines.append(ln.split("-> ", 1)[1][:90])
+tail = " ; ".join(tool_lines[-3:]) if tool_lines else "no tool calls logged"
+stats = f"{last_turn}, peak_ctx={peak_ctx}k" if last_turn else "no subagent turns"
+out = f"{stats} | Last actions: {tail} | Log: logs/{run_log_name}"
+# Strip single quotes and newlines so shell quoting stays clean
+out = out.replace("'", "").replace("\n", " ").replace("\r", " ")
+print(out[:600])
+PY
+)"
     rm -f "$cycle_log" "$timeout_flag"
     # Find the hung in-progress bead and hand off to planner (1st hang) or HITL (2nd hang)
     hung_raw="$(run_bd_check "bd list --label in-progress --json 2>/dev/null || echo '[]'")"
@@ -437,20 +465,42 @@ print(items[0]["id"] if items else "")
       labels_out="$(run_bd_check "bd label list ${hung_id} 2>/dev/null || true")"
       if grep -q "decomposed-once" <<< "$labels_out"; then
         echo "[WATCHDOG] ${hung_id} already decomposed once (${timeout_reason}) — escalating to needs-hitl."
-        run_bd_check "bd label remove ${hung_id} in-progress && bd label add ${hung_id} needs-hitl && bd comment ${hung_id} 'TIMEOUT (2nd strike, ${timeout_reason}): exceeded limit after decomposition; escalating to human (needs-hitl).'"
+        run_bd_check "bd label remove ${hung_id} in-progress && bd label add ${hung_id} needs-hitl && bd comment ${hung_id} 'TIMEOUT (2nd strike, ${timeout_reason}): exceeded limit after decomposition; escalating to human (needs-hitl). Diagnostics: ${diag_summary}' && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)"
       else
         echo "[WATCHDOG] First hang on ${hung_id} (${timeout_reason}) — handing off to planner (needs-decompose)."
-        run_bd_check "bd label remove ${hung_id} in-progress && bd label add ${hung_id} needs-decompose && bd comment ${hung_id} 'TIMEOUT (${timeout_reason}): handing off to planner to split into smaller atomic beads.'"
+        run_bd_check "bd label remove ${hung_id} in-progress && bd label add ${hung_id} needs-decompose && bd comment ${hung_id} 'TIMEOUT (${timeout_reason}): handing off to planner to split into smaller atomic beads. Diagnostics: ${diag_summary}' && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)"
       fi
       continue
     elif [[ -n "$next_bead_id" ]]; then
-      next_labels="$(run_bd_check "bd label list ${next_bead_id} 2>/dev/null || true")"
-      if grep -q "needs-review" <<< "$next_labels"; then
-        echo "[WATCHDOG] Review of ${next_bead_id} timed out (${timeout_reason}) — escalating to needs-hitl."
-        run_bd_check "bd label remove ${next_bead_id} needs-review && bd label add ${next_bead_id} needs-hitl && bd comment ${next_bead_id} 'TIMEOUT (${timeout_reason}): reviewer exceeded cycle limit; escalating to human (needs-hitl).'"
+      next_state="$(run_bd_check "bd show ${next_bead_id} --json 2>/dev/null || echo '[]'" | python3 -c '
+import json, sys
+s = sys.stdin.read()
+i = s.find("[")
+items = json.loads(s[i:]) if i != -1 else []
+if not items:
+    print("unknown")
+else:
+    st = (items[0].get("status") or "").lower()
+    lbs = set(items[0].get("labels") or [])
+    if st == "closed":
+        print("closed")
+    elif "needs-hitl" in lbs:
+        print("needs-hitl")
+    elif "needs-review" in lbs:
+        print("needs-review")
+    else:
+        print(st or "open")
+')"
+      if [[ "$next_state" == "closed" || "$next_state" == "needs-hitl" ]]; then
+        echo "[WATCHDOG] ${next_bead_id} already reached terminal state (${next_state}) before ${timeout_reason} — continuing to next cycle."
         continue
       fi
-      echo "[STOP] Cycle ${cycle} timed out (${timeout_reason}) on ${next_bead_id} with no in-progress/needs-review state." >&2
+      if [[ "$next_state" == "needs-review" ]]; then
+        echo "[WATCHDOG] Review of ${next_bead_id} timed out (${timeout_reason}) — escalating to needs-hitl."
+        run_bd_check "bd label remove ${next_bead_id} needs-review && bd label add ${next_bead_id} needs-hitl && bd comment ${next_bead_id} 'TIMEOUT (${timeout_reason}): reviewer exceeded cycle limit; escalating to human (needs-hitl). Diagnostics: ${diag_summary}' && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)"
+        continue
+      fi
+      echo "[STOP] Cycle ${cycle} timed out (${timeout_reason}) on ${next_bead_id} (state=${next_state})." >&2
       exit 5
     else
       echo "[STOP] Cycle ${cycle} timed out (${timeout_reason}) with no in-progress bead claimed." >&2
@@ -474,4 +524,25 @@ done
 
 echo ""
 echo "=== Final Status ==="
-run_bd_check "bd status && echo '' && echo '--- ACTION NEEDED (HITL) ---' && bd list --label needs-hitl"
+run_bd_check 'bd status && echo "" && echo "--- ACTION NEEDED (HITL) ---" && bd list --label needs-hitl && echo "" && echo "--- EPICS READY FOR HYGIENE & FINAL MERGE ---" && python3 - <<'\''PY'\''
+import json, subprocess
+def bd_json(args):
+    r = subprocess.run(["bd"] + args + ["--json"], capture_output=True, text=True)
+    s = r.stdout
+    i = s.find("[")
+    return json.loads(s[i:]) if i != -1 else []
+epics = bd_json(["list", "--type", "epic", "--status", "open"])
+ready = []
+for ep in epics:
+    eid = ep.get("id", "")
+    if not eid:
+        continue
+    kids = bd_json(["list", "--parent", eid, "--all"])
+    if kids and all((k.get("status") or "").lower() == "closed" for k in kids):
+        ready.append((eid, ep.get("title", "")))
+if ready:
+    for eid, title in ready:
+        print(f"  {eid}: {title}  -> run: /hygiene-epic {eid}")
+else:
+    print("  (none)")
+PY'
