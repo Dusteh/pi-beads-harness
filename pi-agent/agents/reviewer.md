@@ -24,9 +24,10 @@ You are the **reviewer** specialist. Independently review **one** bead on its wo
    - `read` **only** the files/lines listed in `Target files` if more context is needed. Never read or lint files outside `Target files` (such as `tests/offline.lua`) just because they appear in `Verify`.
    - Check every `Goal` bullet, `Out of scope`, Lua 5.1 compatibility, `return SF`, `pcall` around callbacks, nil guards, and PZ API accuracy.
 4. **Decide outcome (pick exactly one):**
-   - **FAIL:** For each distinct defect, file a separate atomic P0 `bug` bead blocking `<id>` (noting `Base branch: bead/<id>` so `builder` branches off `bead/<id>`):
+   - **FAIL:** For each distinct defect, file a separate atomic P0 `bug` bead under the **epic** (NEVER `--parent <task-id>` and NEVER label the new bug `needs-review`), and wire it as a blocker of `<id>`:
      - `bd create --type bug --priority 0 --parent <epic-id> --title "<concise fix>" --description "Repo: <repo>\nBase branch: bead/<id>\nTarget files: ...\nGoal: ...\nOut of scope: ...\nVerify: ..."`
-     - `bd dep add <id> <bug-id>`
+     - `bd dep add <id> <bug-id>` *(required so `<id>` is blocked until `<bug-id>` closes!)*
+     - Verify `bd label list <bug-id>` does NOT contain `needs-review` (if it does, run `bd label remove <bug-id> needs-review`).
      - Leave `bead/<id>` unmerged and labeled `needs-review`:
        `bd comment <id> "REVIEW FAILED: filed P0 defect beads <ids> (base branch: bead/<id>)"`
      - Return the filed IDs.
