@@ -26,6 +26,65 @@ A small-context, guardrail-first workflow harness for running **Pi** (`pi-coding
   - **2nd hang:** Escalates to `needs-hitl` for human intervention.
 - **Defense-in-depth:** `pi-agent/` rules and personas are mounted **read-only (`:ro`)** into containers; `reviewer` has no `edit`/`write` tools and refuses any bead missing `needs-review`; `base` branch protection in Forgejo prevents `builder` from ever pushing directly to `base`.
 
+## Workflow
+
+```mermaid
+flowchart TD
+    subgraph Intake["1. Intake & Planning"]
+        FI["Forgejo Issues (New Tickets)"] -->|forgejo-sync pull| NP["Bead: needs-plan"]
+        NP -->|/plan-loop| PL["Planner: Decompose Epic + Atomic Tasks"]
+        PL --> DB[("beads-db (Dolt SQL)")]
+        DB <-->|forgejo-sync push| FUI["Forgejo Issues Tab (Status & Review Findings)"]
+    end
+
+    subgraph Orchestrator["2. Headless Orchestrator (run-loop.sh)"]
+        LOOP(["Cycle Start"]) --> SYNC["forgejo-sync sync"]
+        SYNC --> ORPHAN{"Orphaned in-progress?"}
+        ORPHAN -- "Yes (TTY prompt)" --> RES["Reset / Decompose / View / Quit"]
+        RES --> DECOMP_Q
+        ORPHAN -- No --> DECOMP_Q{"Any needs-decompose?"}
+
+        DECOMP_Q -- Yes --> PLANNER["/decompose-bead (planner, bash-only, no clone)"]
+        PLANNER -->|"2-3 atomic tasks (decomposed-once) blocking parent"| LOOP
+
+        DECOMP_Q -- No --> PRIO{"Priority Gate (bd ready)"}
+        PRIO -->|"1. Ready P0 Bug"| BUILD_TASK["Dispatch Builder (BEAD_ID)"]
+        PRIO -->|"2. Ready needs-review"| REV_TASK["Dispatch Reviewer (BEAD_ID)"]
+        PRIO -->|"3. Ready Task"| BUILD_TASK
+        PRIO -->|"Queue empty"| DONE(["Queue Drained + HITL Report"])
+    end
+
+    subgraph Container["3. Fresh Ephemeral Container (--rm)"]
+        BUILD_TASK --> CLONE1["entrypoint.sh: Pre-clone Repo"]
+        CLONE1 --> BUILDER["builder: Branch bead/id, Implement, Verify (exit 0), Commit & Push"]
+        BUILDER -->|"Success"| NR["Swap label: in-progress -> needs-review"]
+        BUILDER -->|"2-strike BLOCKED"| HITL_Q["Tag: needs-hitl"]
+        BUILDER -.->|"Idle > 10m (Watchdog)"| WD{"Already decomposed-once?"}
+        WD -- No --> TAG_DEC["Swap label: in-progress -> needs-decompose"]
+        WD -- Yes --> HITL_Q
+
+        REV_TASK --> CLONE2["entrypoint.sh: Pre-clone Repo"]
+        CLONE2 --> REVIEWER["reviewer (read-only): Run Verify FIRST, then diff review"]
+    end
+
+    subgraph Outcomes["4. Review Outcomes & HITL"]
+        REVIEWER --> VERDICT{"Review Verdict"}
+        VERDICT -- PASS --> MERGE["Merge to parent, push, delete bead/id, bd comment findings, bd close"]
+        VERDICT -- FAIL --> BUG["bd comment findings + File P0 bug under Epic blocking bead"]
+        VERDICT -- HITL --> HITL_Q
+
+        HITL_Q --> HUMAN["Human manual test: /hitl id pass or fail"]
+        HUMAN -- pass --> MERGE
+        HUMAN -- fail --> BUG
+    end
+
+    DB --> LOOP
+    NR --> LOOP
+    TAG_DEC --> LOOP
+    MERGE --> LOOP
+    BUG --> LOOP
+```
+
 ## Layout
 - `docker-compose.yml` — Persistent `forgejo` (with Actions enabled, named volume `forgejo-data`) + persistent `beads-db` (`dolthub/dolt-sql-server`, named volume `beads-dolt-data`) + ephemeral `agent` profile.
 - `docker/Dockerfile.agent` & `docker/entrypoint.sh` — Non-root `agent` image with `pi`, `@beads/bd`, `@mjakl/pi-subagent`, `pi-lsp-extension`, `pi-ast-grep`, `lua-language-server`, `lua5.1`, `luacheck`, `ast-grep`, `rg`, `fd`, `jq`, `shellcheck`, and `/usr/local/bin/forgejo-sync`.
