@@ -21,7 +21,7 @@ A small-context, guardrail-first workflow harness for running **Pi** (`pi-coding
   - `builder` commits and pushes verified changes (strict exit code `0`) before swapping `in-progress` → `needs-review`; `reviewer` runs `Verify` first (fail-fast), reviews `git diff <parent>...HEAD`, and only merges + deletes `bead/<id>` on `PASS` (or `/hitl pass`).
 - **Bug-first priority & single-defect P0 filing:** Open P0 `bug` beads are always built before re-reviewing parent tasks. On review failure, each distinct defect becomes its own P0 `bug` bead under the parent epic blocking the failed bead.
 - **Idle watchdog & automatic planner decomposition (`run-loop.sh`):**
-  - Monitors live output; if a cycle produces no new tool activity for `--idle-timeout` seconds (default `600s` = 10 min), stops the container cleanly.
+  - Monitors live output; if a cycle produces no new tool activity for `--idle-timeout` seconds (or `IDLE_TIMEOUT` in `.env`, default `900s` = 15 min), stops the container cleanly.
   - **1st hang:** Swaps `in-progress` → `needs-decompose` and hands the ticket to `planner` (`/decompose-bead`, pure `bd` text operation, no repo clone) to split into 2–3 smaller 1-file tasks tagged `decomposed-once`.
   - **2nd hang:** Escalates to `needs-hitl` for human intervention.
 - **Defense-in-depth:** `pi-agent/` rules and personas are mounted **read-only (`:ro`)** into containers; `reviewer` has no `edit`/`write` tools and refuses any bead missing `needs-review`; `base` branch protection in Forgejo prevents `builder` from ever pushing directly to `base`.
@@ -59,7 +59,7 @@ flowchart TD
         CLONE1 --> BUILDER["builder: Branch bead/id, Implement, Verify (exit 0), Commit & Push"]
         BUILDER -->|"Success"| NR["Swap label: in-progress -> needs-review"]
         BUILDER -->|"2-strike BLOCKED"| HITL_Q["Tag: needs-hitl"]
-        BUILDER -.->|"Idle > 10m (Watchdog)"| WD{"Already decomposed-once?"}
+        BUILDER -.->|"Idle > 15m (Watchdog)"| WD{"Already decomposed-once?"}
         WD -- No --> TAG_DEC["Swap label: in-progress -> needs-decompose"]
         WD -- Yes --> HITL_Q
 
@@ -136,7 +136,7 @@ Enable branch protection on `base` in Forgejo so `builder` can only push `bead/*
 ./run-agent.sh --db gm --prefix gm
 
 # Headless autonomous drain (1 fresh ephemeral container per cycle, 0% context carry-over):
-./run-loop.sh --db gm --prefix gm --max 10 --idle-timeout 600
+./run-loop.sh --db gm --prefix gm --max 10 --idle-timeout 900
 
 # Watch live progress from another terminal/tmux pane:
 tail -f logs/run-loop-latest.log

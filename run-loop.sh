@@ -6,7 +6,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BEADS_DB_ARG="gm"
 BEADS_PREFIX_ARG="gm"
 MAX_CYCLES=10
-IDLE_TIMEOUT=600
+
+if [[ -z "${IDLE_TIMEOUT:-}" && -f "$SCRIPT_DIR/.env" ]]; then
+  env_timeout="$(grep -E '^[[:space:]]*IDLE_TIMEOUT=' "$SCRIPT_DIR/.env" | tail -n 1 | cut -d= -f2- | tr -d '[:space:]"'\''' || true)"
+  [[ -n "$env_timeout" ]] && IDLE_TIMEOUT="$env_timeout"
+fi
+IDLE_TIMEOUT="${IDLE_TIMEOUT:-900}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -27,8 +32,9 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      echo "Usage: $0 [--db <beads-db>] [--prefix <prefix>] [--max <cycles=10>] [--idle-timeout <sec=600>]"
+      echo "Usage: $0 [--db <beads-db>] [--prefix <prefix>] [--max <cycles=10>] [--idle-timeout <sec=900>]"
       echo "Runs one fresh ephemeral Pi agent container per cycle (headless, 0% carry-over context) until the bd queue drains."
+      echo "IDLE_TIMEOUT can also be set in .env or the environment (CLI --idle-timeout takes precedence)."
       exit 0
       ;;
     *)
