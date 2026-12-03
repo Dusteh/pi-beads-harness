@@ -122,9 +122,10 @@ PY
   docker compose run --rm -T \
     -e "BEADS_DB=${BEADS_DB_ARG}" \
     -e "BEADS_PREFIX=${BEADS_PREFIX_ARG}" \
-    agent pi --tools +grep,+find,+ls --no-session --mode json --print "$CYCLE_PROMPT" \
+    agent pi --tools +grep,+find,+ls --no-session --mode json "$CYCLE_PROMPT" \
     | python3 -u -c '
 import json, sys, datetime
+last_update = ""
 for raw in sys.stdin:
     line = raw.strip()
     if not line:
@@ -136,15 +137,30 @@ for raw in sys.stdin:
         print(f"[{ts}] {line}", flush=True)
         continue
     t = ev.get("type", "")
-    if t == "tool_execution_start":
+    if t == "turn_start":
+        print(f"[{ts}] ... thinking", flush=True)
+    elif t == "tool_execution_start":
         name = ev.get("toolName", "?")
         args = str(ev.get("args", ""))[:140].replace("\n", " ")
         print(f"[{ts}] -> {name} {args}", flush=True)
+    elif t == "tool_execution_update":
+        name = ev.get("toolName", "?")
+        partial = ev.get("partialResult") or ev.get("result") or ""
+        if isinstance(partial, dict):
+            content = partial.get("content") or []
+            if isinstance(content, list) and content:
+                partial = content[0].get("text", str(partial)) if isinstance(content[0], dict) else str(content[0])
+        snip = str(partial).strip().splitlines()
+        msg_line = snip[-1][:160] if snip else ""
+        if msg_line and msg_line != last_update:
+            last_update = msg_line
+            print(f"[{ts}]    [{name}] {msg_line}", flush=True)
     elif t == "tool_execution_end":
         name = ev.get("toolName", "?")
         err = "ERR" if ev.get("isError") else "ok"
         res = str(ev.get("result", ""))[:180].replace("\n", " ")
         print(f"[{ts}] <- {name} ({err}): {res}", flush=True)
+        last_update = ""
     elif t == "message_end":
         msg = ev.get("message") or {}
         if msg.get("role") == "assistant":
