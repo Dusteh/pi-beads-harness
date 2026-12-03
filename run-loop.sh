@@ -174,6 +174,9 @@ for raw in sys.stdin:
     elif t == "message_end":
         msg = ev.get("message") or {}
         if msg.get("role") == "assistant":
+            if msg.get("errorMessage") or msg.get("stopReason") == "error":
+                emsg = msg.get("errorMessage") or msg.get("stopReason")
+                print(f"[{ts}] [error] {emsg}", flush=True)
             for c in (msg.get("content") or []):
                 if isinstance(c, dict) and c.get("type") == "text":
                     txt = (c.get("text") or "").strip()

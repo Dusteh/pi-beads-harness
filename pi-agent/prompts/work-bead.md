@@ -4,9 +4,9 @@ argument-hint: "[bead-id]"
 ---
 Implement **one** bead using the `bd` workflow and submit it for review. Do not close the bead yourself and do not claim a second bead.
 
-1. **Select & claim (MANDATORY first tool call):**
-   - If a bead ID was provided (`${1:-}`), run `bd show ${1:-} && bd comments ${1:-} && bd label add ${1:-} in-progress`.
-   - Otherwise, run `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl`, pick the highest-priority ready bead (P0 `bug` beads first), and run `bd show <id> && bd comments <id> && bd label add <id> in-progress`.
+1. **Select, claim, & sync (MANDATORY first tool call):**
+   - If a bead ID was provided (`${1:-}`), run `bd show ${1:-} && bd comments ${1:-} && bd label add ${1:-} in-progress && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)`.
+   - Otherwise, run `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose`, pick the highest-priority ready bead (P0 `bug` beads first), and run `bd show <id> && bd comments <id> && bd label add <id> in-progress && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)`.
 2. **Create/checkout working branch `bead/<id>`:**
    - If `<id>` blocks an open bead `<blocked-id>` (check `BLOCKS` in `bd show <id>` or `Base branch:`), `<parent-branch>` is `bead/<blocked-id>`; otherwise `base`.
    - Run `git -C <repo> checkout -B bead/<id> <parent-branch>` (never commit unreviewed work directly to `base`).
