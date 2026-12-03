@@ -1,0 +1,10 @@
+{
+  "autoStart": ["lua"],
+  "autoInjectDiagnostics": ["lua"],
+  "servers": {
+    "lua": {
+      "command": "lua-language-server",
+      "args": []
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "lastChangelogVersion": "1.7.0",
+  "theme": "system/system",
+  "packages": [
+    "npm:pi-lsp-extension",
+    "npm:pi-ast-grep",
+    "npm:pi-mcp-adapter",
+    "npm:pi-mcp-extension",
+    "npm:@mjakl/pi-subagent"
+  ],
+  "extensionChangelogVersions": {
+    "{\"source\":\"npm:pi-lsp-extension\",\"scope\":\"user\"}": "1.4.0",
+    "{\"source\":\"npm:pi-mcp-adapter\",\"scope\":\"user\"}": "7.0.1",
+    "{\"source\":\"npm:@mjakl/pi-subagent\",\"scope\":\"user\"}": "4.0.0"
+  },
+  "extensions": [
+    "-builtin:mcp"
+  ]
+}
