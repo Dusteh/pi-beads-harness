@@ -21,6 +21,7 @@ if [[ ! -d .beads && -n "${BEADS_DOLT_SERVER_HOST:-}" ]]; then
   db_name="${BEADS_DB:-gm}"
   prefix="${BEADS_PREFIX:-gm}"
   mkdir -p .beads
+  chmod 700 .beads
   cat > .beads/metadata.json <<EOF
 {
   "database": "dolt",

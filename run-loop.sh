@@ -73,11 +73,48 @@ for cycle in $(seq 1 "$MAX_CYCLES"); do
 
   # 1. Check for orphaned in-progress beads
   orphans="$(run_bd_check "bd list --label in-progress --json 2>/dev/null || echo '[]'")"
-  orphan_count="$(python3 -c 'import json,sys; s=sys.stdin.read(); i=s.find("["); print(len(json.loads(s[i:])) if i!=-1 else 0)' <<< "$orphans")"
-  if [[ "$orphan_count" -gt 0 ]]; then
-    echo "[STOP] Orphaned in-progress bead(s) detected. Resolve before continuing:" >&2
-    run_bd_check "bd list --label in-progress"
-    exit 2
+  orphan_lines="$(python3 -c '
+import json, sys
+s = sys.stdin.read()
+i = s.find("[")
+items = json.loads(s[i:]) if i != -1 else []
+for x in items:
+    print(f"{x[\"id\"]}\t{x.get(\"title\", \"\")}")
+' <<< "$orphans")"
+
+  if [[ -n "$orphan_lines" ]]; then
+    echo "[ORPHAN] Found in-progress bead(s) from an interrupted run:"
+    while IFS=$'\t' read -r oid otitle; do
+      [[ -z "$oid" ]] && continue
+      echo "  - ${oid}: ${otitle}"
+      if [[ -t 0 ]]; then
+        echo "    [r] Reset to ready (remove 'in-progress' so builder retries fresh)"
+        echo "    [v] Mark ready for review (swap 'in-progress' -> 'needs-review')"
+        echo "    [q] Quit and handle manually"
+        read -r -p "    Resolve ${oid} [r/v/q]: " choice < /dev/tty
+        case "$choice" in
+          r|R)
+            run_bd_check "bd label remove ${oid} in-progress"
+            echo "    [OK] Reset ${oid} to ready."
+            ;;
+          v|V)
+            run_bd_check "bd label remove ${oid} in-progress && bd label add ${oid} needs-review"
+            echo "    [OK] Moved ${oid} to needs-review."
+            ;;
+          *)
+            echo "[STOP] Leaving ${oid} as in-progress." >&2
+            echo "  To reset:  ./run-agent.sh --db ${BEADS_DB_ARG} --prefix ${BEADS_PREFIX_ARG} -- bd label remove ${oid} in-progress" >&2
+            echo "  To review: ./run-agent.sh --db ${BEADS_DB_ARG} --prefix ${BEADS_PREFIX_ARG} -- bash -lc 'bd label remove ${oid} in-progress && bd label add ${oid} needs-review'" >&2
+            exit 2
+            ;;
+        esac
+      else
+        echo "[STOP] Non-interactive mode; resolve manually before re-running:" >&2
+        echo "  To reset:  ./run-agent.sh --db ${BEADS_DB_ARG} --prefix ${BEADS_PREFIX_ARG} -- bd label remove ${oid} in-progress" >&2
+        echo "  To review: ./run-agent.sh --db ${BEADS_DB_ARG} --prefix ${BEADS_PREFIX_ARG} -- bash -lc 'bd label remove ${oid} in-progress && bd label add ${oid} needs-review'" >&2
+        exit 2
+      fi
+    done <<< "$orphan_lines"
   fi
 
   # 2. Check if any workable bug, ready review, or ready task exists
