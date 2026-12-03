@@ -41,7 +41,8 @@ RUN useradd -m -s /bin/bash agent \
     && chown -R agent:agent /home/agent
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
+COPY tools/forgejo_sync.py /usr/local/bin/forgejo-sync
+RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/forgejo-sync
 
 USER agent
 WORKDIR /home/agent/work

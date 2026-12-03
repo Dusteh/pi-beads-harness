@@ -1,15 +1,20 @@
 ---
-description: "Run the interactive 4-stage planning loop (clarify -> recon -> draft & approve -> commit to bd) without editing code"
-argument-hint: "<goal or feature idea>"
+description: "Run the interactive 4-stage planning loop (intake/clarify -> recon -> draft & approve -> commit to bd + sync to Forgejo) without editing code"
+argument-hint: "[goal, feature idea, or Forgejo owner/repo to pull intake issues]"
 ---
-Run the **planning loop** for the following goal. **Do not edit any project code files and do not run `bd create` until the user explicitly approves the drafted plan.**
+Run the **planning loop**. **Do not edit any project code files and do not run `bd create` until the user explicitly approves the drafted plan.**
 
-Goal: $@
+Input: ${@:-}
 
+0. **Check Forgejo / `needs-plan` intake (when input is empty or an `owner/repo` slug):**
+   - If input looks like `owner/repo` and `forgejo-sync` is installed, run `forgejo-sync pull --repo <owner/repo>` first to import any new Forgejo issues labeled `needs-plan`.
+   - Run `bd list --label needs-plan`. If an intake issue is waiting and no separate goal was given, run `bd show <intake-id>` and use it as the goal (remember its `<intake-id>` so you can close/supersede it once decomposed).
 1. **Clarify:** Ask at most 3 short, high-impact questions (scope, target repo(s), edge cases, or manual HITL criteria) and **wait for the user's reply** before continuing.
 2. **Recon:** Once clarified, use the `explore` subagent (or targeted `find`/`grep` + small `read` slices—never dump large files) to confirm exact file paths, line/function hints, and the exact working `Verify` command.
-3. **Draft & Review Gate:** Present the proposed **Epic** and **atomic child beads** (1–2 files each) using the standard Bead Contract (`Repo`, `Target files`, `Goal`, `Out of scope`, `Verify`, `Manual test (HITL)`) plus their dependency graph. **Stop and ask the user to approve or adjust** before creating any `bd` tickets.
-4. **Commit to `bd`:** Only after user approval:
+3. **Draft & Review Gate:** Present the proposed **Epic** and **atomic child beads** (1–2 files each) using the standard Bead Contract (`Repo: owner/repo`, `Target files`, `Goal`, `Out of scope`, `Verify`, `Manual test (HITL)`) plus their dependency graph. **Stop and ask the user to approve or adjust** before creating any `bd` tickets.
+4. **Commit to `bd` & sync to Forgejo:** Only after user approval:
    - Create the epic (`bd create --type epic ...`) and each child bead (`bd create --type task --parent <epic> ...`).
    - Wire blocking edges (`bd dep add <child> <blocker>`).
-   - Print `bd graph <epic>` and `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl`, and stop—ready for `/run-cycle`.
+   - If decomposed from an intake bead `<intake-id>`, run `bd label remove <intake-id> needs-plan && bd comment <intake-id> "Decomposed into epic <epic>" && bd close <intake-id>`.
+   - If `forgejo-sync` is installed, run `forgejo-sync push` so the epic and all child beads appear in Forgejo's Issues tab.
+   - Print `bd graph <epic>` and `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl,needs-plan`, and stop—ready for `/run-cycle`.
