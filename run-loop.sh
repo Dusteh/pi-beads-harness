@@ -6,6 +6,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BEADS_DB_ARG="gm"
 BEADS_PREFIX_ARG="gm"
 MAX_CYCLES=10
+IDLE_TIMEOUT=600
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -21,8 +22,12 @@ while [[ $# -gt 0 ]]; do
       MAX_CYCLES="$2"
       shift 2
       ;;
+    --idle-timeout)
+      IDLE_TIMEOUT="$2"
+      shift 2
+      ;;
     -h|--help)
-      echo "Usage: $0 [--db <beads-db>] [--prefix <prefix>] [--max <cycles=10>]"
+      echo "Usage: $0 [--db <beads-db>] [--prefix <prefix>] [--max <cycles=10>] [--idle-timeout <sec=600>]"
       echo "Runs one fresh ephemeral Pi agent container per cycle (headless, 0% carry-over context) until the bd queue drains."
       exit 0
       ;;
@@ -37,13 +42,20 @@ cd "$SCRIPT_DIR"
 IS_TTY=false
 [[ -t 0 ]] && IS_TTY=true
 ACTIVE_CONTAINER=""
-cleanup_container() {
+WATCHDOG_PID=""
+
+cleanup_all() {
+  if [[ -n "${WATCHDOG_PID:-}" ]]; then
+    kill "$WATCHDOG_PID" >/dev/null 2>&1 || true
+    WATCHDOG_PID=""
+  fi
   if [[ -n "${ACTIVE_CONTAINER:-}" ]]; then
     docker rm -f "$ACTIVE_CONTAINER" >/dev/null 2>&1 || true
     ACTIVE_CONTAINER=""
   fi
 }
-trap cleanup_container INT TERM EXIT
+trap cleanup_all INT TERM EXIT
+
 mkdir -p "$SCRIPT_DIR/logs"
 RUN_LOG="$SCRIPT_DIR/logs/run-loop-$(date +%Y%m%d-%H%M%S).log"
 ln -sfn "$(basename "$RUN_LOG")" "$SCRIPT_DIR/logs/run-loop-latest.log"
@@ -51,131 +63,76 @@ exec > >(tee -a "$RUN_LOG") 2>&1
 
 echo "Live log: $RUN_LOG (follow from another terminal: tail -f $SCRIPT_DIR/logs/run-loop-latest.log)"
 
-# Build the headless /run-cycle prompt body (strip YAML frontmatter and empty $1 placeholder)
-CYCLE_PROMPT="$(python3 - "$SCRIPT_DIR/pi-agent/prompts/run-cycle.md" <<'PY'
+load_prompt() {
+  local path="$1"
+  local arg1="${2:-}"
+  python3 - "$path" "$arg1" <<'PY'
 import sys
 text = open(sys.argv[1], encoding="utf-8").read()
+arg1 = sys.argv[2]
 if text.startswith("---\n"):
     end = text.find("\n---\n", 4)
     if end != -1:
         text = text[end + 5:]
-text = text.replace("${1:-}", "").replace("${1:-from Step 1 or bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan}", "from Step 1 or bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan")
+text = text.replace("${1:-}", arg1)
+text = text.replace(
+    "${1:-from Step 1 or bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose}",
+    arg1 or "from Step 1 or bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose",
+)
 print(text.strip())
 PY
-)"
+}
+
+CYCLE_PROMPT="$(load_prompt "$SCRIPT_DIR/pi-agent/prompts/run-cycle.md" "")"
 
 run_bd_check() {
   local cmd="$1"
   docker compose run --rm -T \
     -e "BEADS_DB=${BEADS_DB_ARG}" \
     -e "BEADS_PREFIX=${BEADS_PREFIX_ARG}" \
-    agent bash -lc "$cmd"
+    agent bash -lc "$cmd" < /dev/null
 }
 
-echo "=== pi-beads-harness: Headless Loop (db=${BEADS_DB_ARG}, max=${MAX_CYCLES}) ==="
+# Run a headless Pi container with live JSON streaming and an idle watchdog
+run_watched_pi() {
+  local container_name="$1"
+  local tools_arg="$2"
+  local prompt="$3"
+  local log_file="$4"
+  local timeout_flag="$5"
 
-last_sig=""
-same_sig_count=0
+  ACTIVE_CONTAINER="$container_name"
+  rm -f "$timeout_flag"
+  : > "$log_file"
 
-for cycle in $(seq 1 "$MAX_CYCLES"); do
-  echo ""
-  echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Syncing Forgejo <-> bd issue trackers..."
-  run_bd_check "forgejo-sync sync || true"
-
-  echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Checking bd queue..."
-
-  # 1. Check for orphaned in-progress beads
-  orphans="$(run_bd_check "bd list --label in-progress --json 2>/dev/null || echo '[]'")"
-  orphan_lines="$(python3 -c '
-import json, sys
-s = sys.stdin.read()
-i = s.find("[")
-items = json.loads(s[i:]) if i != -1 else []
-for x in items:
-    bid = x.get("id", "")
-    title = x.get("title", "")
-    print(f"{bid}\t{title}")
-' <<< "$orphans")"
-
-  if [[ -n "$orphan_lines" ]]; then
-    echo "[ORPHAN] Found in-progress bead(s) from an interrupted run:"
-    while IFS=$'\t' read -r oid otitle; do
-      [[ -z "$oid" ]] && continue
-      echo "  - ${oid}: ${otitle}"
-      if [[ "$IS_TTY" == "true" ]]; then
-        echo "    [r] Reset to ready (remove 'in-progress' so builder retries fresh)"
-        echo "    [v] Mark ready for review (swap 'in-progress' -> 'needs-review')"
-        echo "    [q] Quit and handle manually"
-        read -r -p "    Resolve ${oid} [r/v/q]: " choice < /dev/tty
-        case "$choice" in
-          r|R)
-            run_bd_check "bd label remove ${oid} in-progress"
-            echo "    [OK] Reset ${oid} to ready."
-            ;;
-          v|V)
-            run_bd_check "bd label remove ${oid} in-progress && bd label add ${oid} needs-review"
-            echo "    [OK] Moved ${oid} to needs-review."
-            ;;
-          *)
-            echo "[STOP] Leaving ${oid} as in-progress." >&2
-            echo "  To reset:  ./run-agent.sh --db ${BEADS_DB_ARG} --prefix ${BEADS_PREFIX_ARG} -- bd label remove ${oid} in-progress" >&2
-            echo "  To review: ./run-agent.sh --db ${BEADS_DB_ARG} --prefix ${BEADS_PREFIX_ARG} -- bash -lc 'bd label remove ${oid} in-progress && bd label add ${oid} needs-review'" >&2
-            exit 2
-            ;;
-        esac
+  # Background idle watchdog: kills container if log_file receives no output for IDLE_TIMEOUT seconds
+  (
+    local start_ts now last_mod idle
+    start_ts="$(date +%s)"
+    while true; do
+      sleep 15
+      now="$(date +%s)"
+      if [[ -s "$log_file" ]]; then
+        last_mod="$(stat -c %Y "$log_file" 2>/dev/null || echo "$start_ts")"
       else
-        echo "[STOP] Non-interactive mode; resolve manually before re-running:" >&2
-        echo "  To reset:  ./run-agent.sh --db ${BEADS_DB_ARG} --prefix ${BEADS_PREFIX_ARG} -- bd label remove ${oid} in-progress" >&2
-        echo "  To review: ./run-agent.sh --db ${BEADS_DB_ARG} --prefix ${BEADS_PREFIX_ARG} -- bash -lc 'bd label remove ${oid} in-progress && bd label add ${oid} needs-review'" >&2
-        exit 2
+        last_mod="$start_ts"
       fi
-    done <<< "$orphan_lines"
-  fi
+      idle=$((now - last_mod))
+      if [[ "$idle" -ge "$IDLE_TIMEOUT" ]]; then
+        echo "[WATCHDOG] No output for ${idle}s (limit ${IDLE_TIMEOUT}s) — terminating ${container_name}..." >&2
+        touch "$timeout_flag"
+        docker rm -f "$container_name" >/dev/null 2>&1 || true
+        exit 0
+      fi
+    done
+  ) &
+  WATCHDOG_PID=$!
 
-  # 2. Check if any workable bug, ready review, or ready task exists
-  queue_sig="$(run_bd_check '
-    python3 - <<'\''PY'\''
-import json, subprocess
-def ids(args):
-    r = subprocess.run(["bd"] + args + ["--json"], capture_output=True, text=True)
-    s = r.stdout
-    i = s.find("[")
-    if i == -1: return []
-    return [x["id"] for x in json.loads(s[i:])]
-bugs = ids(["ready", "--type", "bug", "--exclude-label=in-progress,needs-review,needs-hitl,needs-plan"])
-revs = ids(["ready", "--label", "needs-review"])
-tasks = ids(["ready", "--type", "task", "--exclude-label=in-progress,needs-review,needs-hitl,needs-plan"])
-print(f"bugs={bugs} revs={revs} tasks={tasks}")
-PY
-  ')"
-  echo "  Queue: $queue_sig"
-
-  if [[ "$queue_sig" == "bugs=[] revs=[] tasks=[]" ]]; then
-    echo "=== Queue drained! No workable bugs, reviews, or tasks remain. ==="
-    break
-  fi
-
-  # Circuit-breaker: stop if the exact same queue signature repeats 3 times (no progress)
-  if [[ "$queue_sig" == "$last_sig" ]]; then
-    same_sig_count=$((same_sig_count + 1))
-    if [[ "$same_sig_count" -ge 2 ]]; then
-      echo "[STOP] Circuit-breaker: queue state unchanged across 3 consecutive cycles ($queue_sig)." >&2
-      exit 3
-    fi
-  else
-    last_sig="$queue_sig"
-    same_sig_count=0
-  fi
-
-  # 3. Run one fresh, headless, ephemeral Pi container with live streaming progress
-  echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Launching fresh ephemeral agent container..."
-  cycle_log="$(mktemp)"
-  ACTIVE_CONTAINER="pi-loop-$$-c${cycle}"
   set +e
-  docker compose run --rm -T --name "$ACTIVE_CONTAINER" \
+  docker compose run --rm -T --name "$container_name" \
     -e "BEADS_DB=${BEADS_DB_ARG}" \
     -e "BEADS_PREFIX=${BEADS_PREFIX_ARG}" \
-    agent pi --tools +grep,+find,+ls --no-session --mode json "$CYCLE_PROMPT" < /dev/null \
+    agent pi --tools "$tools_arg" --no-session --mode json "$prompt" < /dev/null \
     | python3 -u -c '
 import json, sys, datetime
 last_update = ""
@@ -226,23 +183,200 @@ for raw in sys.stdin:
         err_msg = ev.get("error")
         if err_msg:
             print(f"[{ts}] [error] {err_msg}", flush=True)
-' | tee "$cycle_log"
-  rc="${PIPESTATUS[0]}"
-  ACTIVE_CONTAINER=""
+' | tee "$log_file"
+  local rc="${PIPESTATUS[0]}"
   set -e
+
+  if [[ -n "${WATCHDOG_PID:-}" ]]; then
+    kill "$WATCHDOG_PID" >/dev/null 2>&1 || true
+    wait "$WATCHDOG_PID" 2>/dev/null || true
+    WATCHDOG_PID=""
+  fi
+  ACTIVE_CONTAINER=""
+  return "$rc"
+}
+
+echo "=== pi-beads-harness: Headless Loop (db=${BEADS_DB_ARG}, max=${MAX_CYCLES}, idle-timeout=${IDLE_TIMEOUT}s) ==="
+
+last_sig=""
+same_sig_count=0
+
+for cycle in $(seq 1 "$MAX_CYCLES"); do
+  echo ""
+  echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Syncing Forgejo <-> bd issue trackers..."
+  run_bd_check "forgejo-sync sync || true"
+
+  echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Checking bd queue..."
+
+  # 1. Check for orphaned in-progress beads
+  orphans="$(run_bd_check "bd list --label in-progress --json 2>/dev/null || echo '[]'")"
+  orphan_lines="$(python3 -c '
+import json, sys
+s = sys.stdin.read()
+i = s.find("[")
+items = json.loads(s[i:]) if i != -1 else []
+for x in items:
+    bid = x.get("id", "")
+    title = x.get("title", "")
+    print(f"{bid}\t{title}")
+' <<< "$orphans")"
+
+  if [[ -n "$orphan_lines" ]]; then
+    echo "[ORPHAN] Found in-progress bead(s) from an interrupted run:"
+    while IFS=$'\t' read -r oid otitle; do
+      [[ -z "$oid" ]] && continue
+      echo "  - ${oid}: ${otitle}"
+      if [[ "$IS_TTY" == "true" ]]; then
+        echo "    [r] Reset to ready (remove 'in-progress' so builder retries fresh)"
+        echo "    [d] Hand off to planner for decomposition (swap 'in-progress' -> 'needs-decompose')"
+        echo "    [v] Mark ready for review (swap 'in-progress' -> 'needs-review')"
+        echo "    [q] Quit and handle manually"
+        read -r -p "    Resolve ${oid} [r/d/v/q]: " choice < /dev/tty
+        case "$choice" in
+          r|R)
+            run_bd_check "bd label remove ${oid} in-progress"
+            echo "    [OK] Reset ${oid} to ready."
+            ;;
+          d|D)
+            run_bd_check "bd label remove ${oid} in-progress && bd label add ${oid} needs-decompose"
+            echo "    [OK] Handed ${oid} off to planner (needs-decompose)."
+            ;;
+          v|V)
+            run_bd_check "bd label remove ${oid} in-progress && bd label add ${oid} needs-review"
+            echo "    [OK] Moved ${oid} to needs-review."
+            ;;
+          *)
+            echo "[STOP] Leaving ${oid} as in-progress." >&2
+            echo "  To reset:     ./run-agent.sh --db ${BEADS_DB_ARG} --prefix ${BEADS_PREFIX_ARG} -- bd label remove ${oid} in-progress" >&2
+            echo "  To decompose: ./run-agent.sh --db ${BEADS_DB_ARG} --prefix ${BEADS_PREFIX_ARG} -- bash -lc 'bd label remove ${oid} in-progress && bd label add ${oid} needs-decompose'" >&2
+            exit 2
+            ;;
+        esac
+      else
+        echo "[STOP] Non-interactive mode; resolve manually before re-running:" >&2
+        echo "  To reset:     ./run-agent.sh --db ${BEADS_DB_ARG} --prefix ${BEADS_PREFIX_ARG} -- bd label remove ${oid} in-progress" >&2
+        echo "  To decompose: ./run-agent.sh --db ${BEADS_DB_ARG} --prefix ${BEADS_PREFIX_ARG} -- bash -lc 'bd label remove ${oid} in-progress && bd label add ${oid} needs-decompose'" >&2
+        exit 2
+      fi
+    done <<< "$orphan_lines"
+  fi
+
+  # 2. Planner decomposition handoff (runs BEFORE builder when any bead is labeled needs-decompose)
+  decomp_raw="$(run_bd_check "bd list --label needs-decompose --json 2>/dev/null || echo '[]'")"
+  decomp_id="$(python3 -c '
+import json, sys
+s = sys.stdin.read()
+i = s.find("[")
+items = json.loads(s[i:]) if i != -1 else []
+print(items[0]["id"] if items else "")
+' <<< "$decomp_raw")"
+
+  if [[ -n "$decomp_id" ]]; then
+    echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Handing ${decomp_id} to planner for decomposition..."
+    DECOMPOSE_PROMPT="$(load_prompt "$SCRIPT_DIR/pi-agent/prompts/decompose-bead.md" "$decomp_id")"
+    decomp_log="$(mktemp)"
+    decomp_timeout="$(mktemp -u)"
+    set +e
+    run_watched_pi "pi-loop-$$-decomp-${cycle}" "read,grep,find,ls,bash" "$DECOMPOSE_PROMPT" "$decomp_log" "$decomp_timeout"
+    drc=$?
+    set -e
+    if [[ -f "$decomp_timeout" ]]; then
+      echo "[STOP] Planner timed out decomposing ${decomp_id}; escalating to needs-hitl." >&2
+      run_bd_check "bd label remove ${decomp_id} needs-decompose && bd label add ${decomp_id} needs-hitl && bd comment ${decomp_id} 'TIMEOUT: planner timed out decomposing this bead; needs human breakdown.'"
+      rm -f "$decomp_log" "$decomp_timeout"
+      continue
+    fi
+    rm -f "$decomp_log" "$decomp_timeout"
+    if [[ "$drc" -ne 0 ]]; then
+      echo "[STOP] Planner decomposition exited with code ${drc}." >&2
+      exit "$drc"
+    fi
+    continue
+  fi
+
+  # 3. Check if any workable bug, ready review, or ready task exists
+  queue_sig="$(run_bd_check '
+    python3 - <<'\''PY'\''
+import json, subprocess
+def ids(args):
+    r = subprocess.run(["bd"] + args + ["--json"], capture_output=True, text=True)
+    s = r.stdout
+    i = s.find("[")
+    if i == -1: return []
+    return [x["id"] for x in json.loads(s[i:])]
+bugs = ids(["ready", "--type", "bug", "--exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose"])
+revs = ids(["ready", "--label", "needs-review"])
+tasks = ids(["ready", "--type", "task", "--exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose"])
+print(f"bugs={bugs} revs={revs} tasks={tasks}")
+PY
+  ')"
+  echo "  Queue: $queue_sig"
+
+  if [[ "$queue_sig" == "bugs=[] revs=[] tasks=[]" ]]; then
+    echo "=== Queue drained! No workable bugs, reviews, or tasks remain. ==="
+    break
+  fi
+
+  # Circuit-breaker: stop if the exact same queue signature repeats 3 times (no progress)
+  if [[ "$queue_sig" == "$last_sig" ]]; then
+    same_sig_count=$((same_sig_count + 1))
+    if [[ "$same_sig_count" -ge 2 ]]; then
+      echo "[STOP] Circuit-breaker: queue state unchanged across 3 consecutive cycles ($queue_sig)." >&2
+      exit 3
+    fi
+  else
+    last_sig="$queue_sig"
+    same_sig_count=0
+  fi
+
+  # 4. Run one fresh, headless, ephemeral Pi container with idle watchdog
+  echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Launching fresh ephemeral agent container..."
+  cycle_log="$(mktemp)"
+  timeout_flag="$(mktemp -u)"
+  set +e
+  run_watched_pi "pi-loop-$$-c${cycle}" "+grep,+find,+ls" "$CYCLE_PROMPT" "$cycle_log" "$timeout_flag"
+  rc=$?
+  set -e
+
+  if [[ -f "$timeout_flag" ]]; then
+    rm -f "$cycle_log" "$timeout_flag"
+    # Find the hung in-progress bead and hand off to planner (1st hang) or HITL (2nd hang)
+    hung_raw="$(run_bd_check "bd list --label in-progress --json 2>/dev/null || echo '[]'")"
+    hung_id="$(python3 -c '
+import json, sys
+s = sys.stdin.read()
+i = s.find("[")
+items = json.loads(s[i:]) if i != -1 else []
+print(items[0]["id"] if items else "")
+' <<< "$hung_raw")"
+    if [[ -n "$hung_id" ]]; then
+      labels_out="$(run_bd_check "bd label list ${hung_id} 2>/dev/null || true")"
+      if grep -q "decomposed-once" <<< "$labels_out"; then
+        echo "[WATCHDOG] ${hung_id} already decomposed once — escalating to needs-hitl."
+        run_bd_check "bd label remove ${hung_id} in-progress && bd label add ${hung_id} needs-hitl && bd comment ${hung_id} 'TIMEOUT (2nd strike): no output for ${IDLE_TIMEOUT}s after decomposition; escalating to human (needs-hitl).'"
+      else
+        echo "[WATCHDOG] First hang on ${hung_id} — handing off to planner (needs-decompose)."
+        run_bd_check "bd label remove ${hung_id} in-progress && bd label add ${hung_id} needs-decompose && bd comment ${hung_id} 'TIMEOUT: no output for ${IDLE_TIMEOUT}s; handing off to planner to split into smaller atomic beads.'"
+      fi
+      continue
+    else
+      echo "[STOP] Cycle ${cycle} timed out with no in-progress bead claimed." >&2
+      exit 5
+    fi
+  fi
 
   if [[ "$rc" -ne 0 ]]; then
     echo "[STOP] Cycle ${cycle} exited with code ${rc}." >&2
-    rm -f "$cycle_log"
+    rm -f "$cycle_log" "$timeout_flag"
     exit "$rc"
   fi
 
   if grep -qE 'BUILDER PROTOCOL VIOLATION|PROTOCOL VIOLATION:|BLOCKED:' "$cycle_log"; then
     echo "[STOP] Circuit-breaker tripped in cycle ${cycle} (BLOCKED or PROTOCOL VIOLATION)." >&2
-    rm -f "$cycle_log"
+    rm -f "$cycle_log" "$timeout_flag"
     exit 4
   fi
-  rm -f "$cycle_log"
+  rm -f "$cycle_log" "$timeout_flag"
 done
 
 echo ""

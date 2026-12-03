@@ -10,7 +10,7 @@ Coordinate **one** sequential cycle using your subagents. Run subagents **one at
    - **Orphaned `in-progress` check:** If any bead is labeled `in-progress`, **STOP immediately** and ask the user whether to swap it to `needs-review`, resume building it, or remove `in-progress` to return it to ready.
 
 1. **P0 / Bug-fix Gate FIRST (if no bead ID was passed):**
-   - If `${1:-}` is empty, run `bd ready --type bug --exclude-label=in-progress,needs-review,needs-hitl,needs-plan`.
+   - If `${1:-}` is empty, run `bd ready --type bug --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose`.
    - **If any ready `bug` bead exists:** Always fix open bugs BEFORE re-reviewing parent tasks—set target bead ID to the highest-priority ready `bug` and go straight to Step 3 (Build → Review).
 
 2. **Check for unblocked reviews / re-reviews (only when no ready unbuilt `bug` exists, and no bead ID was passed):**
@@ -20,7 +20,7 @@ Coordinate **one** sequential cycle using your subagents. Run subagents **one at
      - Otherwise, skip `builder` and delegate `<id>` directly to the **`reviewer`** subagent (ephemeral, fresh context), then jump to Step 5.
 
 3. **Dirty-tree check & Build (for the selected `bug` from Step 1, explicit bead ID, or next ready `task`):**
-   - Pick the target bead ID (`${1:-from Step 1 or bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan}`) and check its `Repo:` via `bd show <id>`.
+   - Pick the target bead ID (`${1:-from Step 1 or bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose}`) and check its `Repo:` via `bd show <id>`.
    - If `<repo>` is already cloned locally, run `git -C <repo> status --short`. If it has uncommitted changes, **STOP** and ask the user whether to commit, stash, or revert them before branching `bead/<id>`.
    - Delegate to the **`builder`** subagent (ephemeral) with the exact bead ID (it will clone/fetch if needed, branch `bead/<id>` off `base` or `bead/<blocked-id>`, commit + push its verified changes, and swap `in-progress` → `needs-review`).
    - If `builder` reports `BLOCKED`, stop immediately and report the blocker to the user.
@@ -32,4 +32,4 @@ Coordinate **one** sequential cycle using your subagents. Run subagents **one at
 5. **Sync, report & stop:**
    - If `forgejo-sync` is installed, run `forgejo-sync push` so Forgejo's Issues tab reflects the updated statuses/labels.
    - Report the final outcome (`REVIEW PASSED & CLOSED`, `READY FOR MANUAL TEST (HITL)`, or `REVIEW FAILED + P0 defect IDs`).
-   - Run `bd list --label needs-hitl`, `bd ready --type bug --exclude-label=in-progress,needs-review,needs-hitl,needs-plan`, `bd ready --label needs-review`, and `bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan` to show the full queue, then **stop** for human review.
+   - Run `bd list --label needs-hitl`, `bd ready --type bug --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose`, `bd ready --label needs-review`, and `bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose` to show the full queue, then **stop** for human review.

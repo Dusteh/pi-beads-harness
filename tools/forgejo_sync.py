@@ -41,6 +41,8 @@ LABEL_COLORS = {
     "needs-review": "#fbca04",
     "needs-hitl": "#e99695",
     "needs-plan": "#c5def5",
+    "needs-decompose": "#f9d0c4",
+    "decomposed-once": "#d4c5f9",
 }
 
 

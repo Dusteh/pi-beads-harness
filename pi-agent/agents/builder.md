@@ -12,7 +12,7 @@ You are the **builder** specialist. Implement **one** `bd` bead on its own git b
 1. **Select & claim (MANDATORY first tool call):**
    - If given a bead ID, your **first** tool call MUST be via `bash`:
      `bd show <id> && bd comments <id> && bd label add <id> in-progress`
-   - Otherwise, run `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl,needs-plan`, pick the highest-priority ready bead (P0 `bug` beads first), then immediately run `bd show <id> && bd comments <id> && bd label add <id> in-progress`.
+   - Otherwise, run `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose`, pick the highest-priority ready bead (P0 `bug` beads first), then immediately run `bd show <id> && bd comments <id> && bd label add <id> in-progress`.
    - Do not inspect or edit any code files until you have read `Repo`, `Target files`, `Goal`, `BLOCKS`, and `Verify` from `bd show <id>`.
 2. **Ensure repo is cloned & checkout the working branch:**
    - Read `Repo:` from `bd show <id>`.

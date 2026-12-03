@@ -6,8 +6,9 @@
 
 ## Beads (`bd`) Loop (Label-Driven State Machine)
 - **State labels (status stays `open` until `bd close`):**
-  - Ready to build: `open` with no phase label (`bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl,needs-plan`)
+  - Ready to build: `open` with no phase label (`bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose`)
   - Intake awaiting planning: label `needs-plan` (`bd list --label needs-plan`; decomposed via `/plan-loop`)
+  - Oversized / timed-out awaiting split: label `needs-decompose` (`bd list --label needs-decompose`; split by `planner` via `/decompose-bead`, children tagged `decomposed-once`)
   - Actively building: label `in-progress` (`bd list --label in-progress`)
   - Ready for review / re-review: label `needs-review` (`bd ready --label needs-review` — auto-hides while blocked by P0 bugs, auto-surfaces once blockers close)
   - Waiting for manual test: label `needs-hitl` (`bd list --label needs-hitl`)
