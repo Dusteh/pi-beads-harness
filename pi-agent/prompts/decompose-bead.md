@@ -10,7 +10,8 @@ Target bead to decompose: `${1:-}`
    - Run `bd show <id> && bd comments <id>`.
    - Note the parent epic ID (`PARENT`), `Repo:`, `Target files`, `Goal`, `Verify`, and any downstream beads listed under `BLOCKS`.
 2. **Targeted read-only recon (keep context small):**
-   - If `Repo:` is not cloned locally yet, clone `${GIT_REMOTE_BASE:-http://forgejo:3000}/<owner>/<repo>.git` into `./<repo-name>`.
+   - Each ephemeral container starts with an empty `/home/agent/work` (skip `ls`/`find`/`pwd`/`env` checks). Run directly:
+     `[ -d ./<repo-name>/.git ] || git clone "${GIT_REMOTE_BASE:-http://forgejo:3000}/<owner>/<repo-name>.git" ./<repo-name>`
    - Use `grep` and small ranged `read` calls (`offset` + `limit` <= 100 lines; NEVER bare-read large files) to find exact file paths, function names, and line numbers for each distinct piece of work.
 3. **Create 2–3 smaller, 1-file atomic child tasks under the SAME epic (`--parent <epic-id>`):**
    - Each child task MUST touch **at most 1 source file** (or 1 focused test file), include exact line/function hints, a narrow `Goal`, `Out of scope`, and a working `Verify` command (use `lua5.1` for PZ Lua tests).

@@ -15,7 +15,8 @@ You are the **reviewer** specialist. Independently review **one** bead on its wo
    - Otherwise, run `bd ready --label needs-review`, pick the highest-priority item (prefer P0 `[bug]` beads), and run `bd show <id> && bd comments <id>`.
    - Identify `Repo`, `bead/<id>`, and `<parent-branch>` (`bead/<blocked-id>` if `<id>` blocks an open bead, else `base`; also check `READY FOR REVIEW` comment).
 2. **Ensure repo is cloned, checkout `bead/<id>`, & run verification FIRST (fail-fast gate):**
-   - If `Repo:` is not already a local git directory, clone `${GIT_REMOTE_BASE:-http://forgejo:3000}/<owner>/<name>.git` (or full URL) into `./<name>`; if `origin` exists, run `git -C <repo-dir> fetch origin`.
+   - Each ephemeral container starts with an empty workspace—skip `ls`/`find`/`pwd`/`env` checks and run directly:
+     `[ -d ./<name>/.git ] && git -C ./<name> fetch origin || git clone "${GIT_REMOTE_BASE:-http://forgejo:3000}/<owner>/<name>.git" ./<name>`
    - Run: `git -C <repo-dir> checkout -B bead/<id> origin/bead/<id>` (if `origin/bead/<id>` exists, else `git -C <repo-dir> checkout bead/<id>`). If `bead/<id>` does not exist, fail and report a branch protocol violation.
    - Skip environment probes (`lua5.1 -v`, `cat -A`). Run the bead's exact `Verify` command first.
    - If `Verify` exits non-zero (any error or warning), **skip code review** and go straight to step 4 (`FAIL`)—file a P0 `bug` bead for each failure blocking `<id>` and stop.

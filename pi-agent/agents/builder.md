@@ -15,9 +15,9 @@ You are the **builder** specialist. Implement **one** `bd` bead on its own git b
    - Otherwise, run `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose`, pick the highest-priority ready bead (P0 `bug` beads first), then immediately run `bd show <id> && bd comments <id> && bd label add <id> in-progress && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)`.
    - Do not inspect or edit any code files until you have read `Repo`, `Target files`, `Goal`, `BLOCKS`, and `Verify` from `bd show <id>`.
 2. **Ensure repo is cloned & checkout the working branch:**
-   - Read `Repo:` from `bd show <id>`.
-     - If `<repo>` is already a local git directory (e.g. `./style_framework/.git`), use it directly.
-     - Otherwise, treat `Repo:` as a git URL or `owner/name` slug (resolved against `${GIT_REMOTE_BASE:-http://forgejo:3000}/<owner>/<name>.git`) and clone it into `./<name>` if `./<name>/.git` doesn't exist yet (or `git -C ./<name> fetch origin` if it does).
+   - Read `Repo:` from `bd show <id>`. Each ephemeral container starts with an empty workspace—skip `ls`/`find`/`pwd`/`env` checks and run directly:
+     `[ -d ./<name>/.git ] && git -C ./<name> fetch origin || git clone "${GIT_REMOTE_BASE:-http://forgejo:3000}/<owner>/<name>.git" ./<name>`
+     *(If `Repo:` is already a local git directory or a full git URL, use it directly.)*
    - Determine `<parent-branch>`:
      - If `<id>` is a `bug` or sub-task blocking an open bead `<blocked-id>` (shown under `BLOCKS` in `bd show <id>`, or `Base branch:` in description), `<parent-branch>` is `bead/<blocked-id>`.
      - Otherwise, `<parent-branch>` is `base`.
