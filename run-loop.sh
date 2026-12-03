@@ -136,8 +136,11 @@ run_watched_pi() {
     -e "BEADS_PREFIX=${BEADS_PREFIX_ARG}" \
     agent pi --tools "$tools_arg" --no-session --mode json "$prompt" < /dev/null \
     | python3 -u -c '
-import json, sys, datetime
+import json, sys, datetime, time
 last_update = ""
+turn_start_t = time.monotonic()
+last_hb_t = turn_start_t
+hb_chunks = 0
 for raw in sys.stdin:
     line = raw.strip()
     if not line:
@@ -150,7 +153,18 @@ for raw in sys.stdin:
         continue
     t = ev.get("type", "")
     if t == "turn_start":
+        turn_start_t = time.monotonic()
+        last_hb_t = turn_start_t
+        hb_chunks = 0
         print(f"[{ts}] ... thinking", flush=True)
+    elif t == "message_update":
+        hb_chunks += 1
+        now_t = time.monotonic()
+        if now_t - last_hb_t >= 15:
+            elapsed = int(now_t - turn_start_t)
+            sys.stderr.write(f"[{ts}] ... working ({elapsed}s, {hb_chunks} chunks)\n")
+            sys.stderr.flush()
+            last_hb_t = now_t
     elif t == "tool_execution_start":
         name = ev.get("toolName", "?")
         args = str(ev.get("args", ""))[:140].replace("\n", " ")
