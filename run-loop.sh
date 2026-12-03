@@ -36,6 +36,14 @@ done
 cd "$SCRIPT_DIR"
 IS_TTY=false
 [[ -t 0 ]] && IS_TTY=true
+ACTIVE_CONTAINER=""
+cleanup_container() {
+  if [[ -n "${ACTIVE_CONTAINER:-}" ]]; then
+    docker rm -f "$ACTIVE_CONTAINER" >/dev/null 2>&1 || true
+    ACTIVE_CONTAINER=""
+  fi
+}
+trap cleanup_container INT TERM EXIT
 mkdir -p "$SCRIPT_DIR/logs"
 RUN_LOG="$SCRIPT_DIR/logs/run-loop-$(date +%Y%m%d-%H%M%S).log"
 ln -sfn "$(basename "$RUN_LOG")" "$SCRIPT_DIR/logs/run-loop-latest.log"
@@ -159,11 +167,12 @@ PY
   # 3. Run one fresh, headless, ephemeral Pi container with live streaming progress
   echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Launching fresh ephemeral agent container..."
   cycle_log="$(mktemp)"
+  ACTIVE_CONTAINER="pi-loop-$$-c${cycle}"
   set +e
-  docker compose run --rm -T \
+  docker compose run --rm -T --name "$ACTIVE_CONTAINER" \
     -e "BEADS_DB=${BEADS_DB_ARG}" \
     -e "BEADS_PREFIX=${BEADS_PREFIX_ARG}" \
-    agent pi --tools +grep,+find,+ls --no-session --mode json "$CYCLE_PROMPT" \
+    agent pi --tools +grep,+find,+ls --no-session --mode json "$CYCLE_PROMPT" < /dev/null \
     | python3 -u -c '
 import json, sys, datetime
 last_update = ""
@@ -216,6 +225,7 @@ for raw in sys.stdin:
             print(f"[{ts}] [error] {err_msg}", flush=True)
 ' | tee "$cycle_log"
   rc="${PIPESTATUS[0]}"
+  ACTIVE_CONTAINER=""
   set -e
 
   if [[ "$rc" -ne 0 ]]; then
