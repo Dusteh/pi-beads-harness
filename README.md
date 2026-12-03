@@ -1,34 +1,46 @@
 # pi-beads-harness
 
-A small-context, guardrail-first workflow harness for running **Pi** (`pi-coding-agent`) with local LLMs (e.g., **Gemma 4 26B-A4B** via Docker Model Runner) and **`bd` (Beads)** as external working memory.
+A small-context, guardrail-first workflow harness for running **Pi** (`pi-coding-agent`) with local LLMs (e.g., **Gemma 4 26B-A4B** via Docker Model Runner) inside ephemeral Docker containers, backed by **Forgejo** (git + issues) and **`bd` (Beads)** on a shared Dolt SQL server.
 
 ## Design Goals
-- **One atomic bead per fresh subagent session** — keeps prompt sizes small and eliminates context truncation.
-- **Label-driven state machine** — `bd` status stays `open` until `bd close`:
+- **One atomic bead per fresh ephemeral session** — keeps prompt sizes small and eliminates context truncation and memory carry-over.
+- **Label-driven state machine** — `bd` status stays strictly `open` until `bd close`:
+
   | Label | Phase | Query |
   |---|---|---|
-  | `(none)`       | Ready to build                            | `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl` |
-  | `in-progress`  | Actively building (or orphaned if idle)   | `bd list --label in-progress` |
-  | `needs-review` | Waiting for review / re-review            | `bd ready --label needs-review` (auto-hides while blocked by P0 bugs)              |
-  | `needs-hitl`   | Waiting for human manual test             | `bd list --label needs-hitl` |
-- **Branch-per-bead git isolation:**
-  - Regular tasks branch `bead/<id>` off `base`.
-  - Blocking sub-tasks / P0 `bug` beads branch `bead/<bug-id>` off `bead/<blocked-id>`.
-  - `builder` commits verified changes (strict exit code `0`) before submitting; `reviewer` verifies first (fail-fast), reviews `git diff <parent>...HEAD`, and only merges on `PASS` (or `/hitl pass`).
-- **Single-defect P0 bug filing:** On review failure, each distinct defect becomes its own P0 `bug` bead blocking the parent bead—no sprawling reopened tickets.
-- **Defense-in-depth:** Coordinator checks `bd label list` + clean working tree before calling `reviewer`, and `reviewer` refuses any bead missing `needs-review`.
+  | `(none)` | Ready to build | `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose` |
+  | `needs-plan` | Forgejo intake awaiting decomposition | `bd list --label needs-plan` (decomposed via `/plan-loop`) |
+  | `needs-decompose` | Timed-out/oversized bead awaiting split | `bd list --label needs-decompose` (split by `planner` via `/decompose-bead`; children tagged `decomposed-once`) |
+  | `in-progress` | Actively building (or orphaned if idle) | `bd list --label in-progress` |
+  | `needs-review` | Waiting for review / re-review | `bd ready --label needs-review` (auto-hides while blocked by P0 bugs) |
+  | `needs-hitl` | Waiting for human manual test | `bd list --label needs-hitl` (resolved via `/hitl <id> pass\|fail`) |
+
+- **Bead-driven repos & branch-per-bead git isolation:**
+  - Each bead specifies its own `Repo: owner/repo` (supports cross-repo epics). `entrypoint.sh` deterministically pre-clones the bead's repo into `/home/agent/work` before Pi starts.
+  - Regular tasks branch `bead/<id>` off `base`; blocking sub-tasks / P0 `bug` beads branch `bead/<bug-id>` off `bead/<blocked-id>`.
+  - `builder` commits and pushes verified changes (strict exit code `0`) before swapping `in-progress` → `needs-review`; `reviewer` runs `Verify` first (fail-fast), reviews `git diff <parent>...HEAD`, and only merges + deletes `bead/<id>` on `PASS` (or `/hitl pass`).
+- **Bug-first priority & single-defect P0 filing:** Open P0 `bug` beads are always built before re-reviewing parent tasks. On review failure, each distinct defect becomes its own P0 `bug` bead under the parent epic blocking the failed bead.
+- **Idle watchdog & automatic planner decomposition (`run-loop.sh`):**
+  - Monitors live output; if a cycle produces no new tool activity for `--idle-timeout` seconds (default `600s` = 10 min), stops the container cleanly.
+  - **1st hang:** Swaps `in-progress` → `needs-decompose` and hands the ticket to `planner` (`/decompose-bead`, pure `bd` text operation, no repo clone) to split into 2–3 smaller 1-file tasks tagged `decomposed-once`.
+  - **2nd hang:** Escalates to `needs-hitl` for human intervention.
+- **Defense-in-depth:** `pi-agent/` rules and personas are mounted **read-only (`:ro`)** into containers; `reviewer` has no `edit`/`write` tools and refuses any bead missing `needs-review`; `base` branch protection in Forgejo prevents `builder` from ever pushing directly to `base`.
 
 ## Layout
+- `docker-compose.yml` — Persistent `forgejo` (with Actions enabled, named volume `forgejo-data`) + persistent `beads-db` (`dolthub/dolt-sql-server`, named volume `beads-dolt-data`) + ephemeral `agent` profile.
+- `docker/Dockerfile.agent` & `docker/entrypoint.sh` — Non-root `agent` image with `pi`, `@beads/bd`, `@mjakl/pi-subagent`, `pi-lsp-extension`, `pi-ast-grep`, `lua-language-server`, `lua5.1`, `luacheck`, `ast-grep`, `rg`, `fd`, `jq`, `shellcheck`, and `/usr/local/bin/forgejo-sync`.
 - `pi-agent/AGENTS.md` — Global Pi guardrails & tool preferences.
-- `pi-agent/agents/` — `@mjakl/pi-subagent` personas (`planner`, `builder`, `reviewer`, `auditor`, `explore`), each with scoped tool allowlists, thinking levels, and inactivity watchdogs.
-- `pi-agent/prompts/` — Slash commands (`/plan-loop`, `/plan-beads`, `/run-cycle`, `/run-loop`, `/work-bead`, `/review-bead`, `/hitl`, `/audit-loop`).
-- `config/` — Reference configs for Docker Model Runner (`models.example.json`, `models.container.json`), Pi extensions (`settings.example.json`), and Lua LSP (`.pi-lsp.lua.json`).
-- `setup.sh` — Guided fresh-install script for host prerequisites, Forgejo, Beads Dolt DB, and the ephemeral agent image.
-- `install.sh` — Installs (copies or symlinks with `--link`) `pi-agent/` into `~/.pi/agent/` for host-side Pi usage.
+- `pi-agent/agents/` — Subagent personas: `planner`, `builder`, `reviewer`, `auditor`, `explore`.
+- `pi-agent/prompts/` — Slash commands: `/plan-loop`, `/plan-beads`, `/decompose-bead`, `/run-cycle`, `/run-loop`, `/work-bead`, `/review-bead`, `/hitl`, `/audit-loop`.
+- `tools/forgejo_sync.py` — Temporary Forgejo ↔ `bd` bidirectional issue sync bridge (`forgejo-sync pull|push|sync`). Designed as a single thin adapter to be replaced by native `bd gitea sync` once [gastownhall/beads#8632](https://github.com/gastownhall/beads/pull/8632) merges.
+- `config/` — Reference configs: `models.example.json`, `models.container.json`, `settings.example.json`, `.pi-lsp.lua.json`.
+- `setup.sh` — Guided fresh-install script (prereqs, `.env`, Forgejo auto-detection & interactive `GIT_USER`/`GIT_TOKEN` prompt, container build).
+- `sync-forgejo.sh` — Programmatically creates Forgejo repos via API, adds a `forgejo` remote, and pushes `base` + `bead/*` branches.
+- `run-agent.sh` — Launches an interactive ephemeral Pi container (or one-off command) connected to `beads-db`.
+- `run-loop.sh` — Headless autonomous queue drainer (1 fresh container per cycle, live JSON event stream + 15s heartbeat, persistent `logs/run-loop-latest.log`, interactive orphan resolver, idle watchdog, circuit-breakers).
+- `install.sh` — Copies or symlinks (`--link`) `pi-agent/` into `~/.pi/agent/` for host-side Pi usage.
 
 ## Fresh Install Walkthrough (Infrastructure)
-
-The quickest way to bootstrap a new machine is `./setup.sh` (or `--non-interactive`). Below is what it sets up step by step:
 
 ### 1. Host prerequisites
 - **Required:**
@@ -37,7 +49,7 @@ The quickest way to bootstrap a new machine is `./setup.sh` (or `--non-interacti
 - **LLM backend (bring your own):**
   - Local via **Docker Model Runner** (`docker model`), Ollama, llama.cpp, vLLM, or any OpenAI/Anthropic-compatible API endpoint.
   - Point `config/models.container.json` at your endpoint (`http://host.docker.internal:12434/engines/llama.cpp/v1` is pre-filled for Docker Model Runner on the host).
-- **Optional host CLIs** *(already baked into the agent container, only needed if you want to inspect from the host)*:
+- **Optional host CLIs** *(already baked into the agent container)*:
   - `bd` (Beads CLI), `bt` (Beads TUI), `pi` (`@earendil-works/pi-coding-agent`).
 
 ### 2. Run the bootstrap script
@@ -48,28 +60,38 @@ cd pi-beads-harness
 ```
 `setup.sh` will:
 1. Verify `docker`, `docker compose`, and `git` are installed.
-2. Create `.env` from `.env.example` (default host ports on `127.0.0.1`: Forgejo `3030`, SSH `2223`, Dolt `3308`).
-3. Start the persistent services (`forgejo` + `beads-db`) via `docker compose up -d`.
-4. Pause while you finish Forgejo's one-time web setup at `http://127.0.0.1:3030`:
-   - Create your admin account (and optionally a `pi-builder` account).
-   - Generate an access token (`Settings → Applications → Generate Token`) and put `GIT_USER` / `GIT_TOKEN` in `.env`.
-   - Push your repo(s) and enable branch protection on `base` so `builder` can only push `bead/*` branches.
-5. Build the ephemeral Pi coding container (`docker compose --profile agent build`).
+2. Create `.env` from `.env.example` (defaults on `127.0.0.1`: Forgejo HTTP `3030`, SSH `2223`, Dolt `3308`).
+3. Start persistent `forgejo` + `beads-db` via `docker compose up -d`.
+4. Detect whether Forgejo is already installed and configured; if not, guide you through `http://127.0.0.1:3030` and prompt directly for `GIT_USER` and `GIT_TOKEN` (saved to `.env`).
+5. Build the ephemeral `agent` container image (`docker compose --profile agent build`).
 
-### 3. Launch an agent session (interactive or headless)
+### 3. Push repos to Forgejo
+```bash
+./sync-forgejo.sh /path/to/repo1 /path/to/repo2
+```
+Enable branch protection on `base` in Forgejo so `builder` can only push `bead/*` branches.
+
+### 4. Run interactive or headless
 ```bash
 # Interactive Pi session:
 ./run-agent.sh --db gm --prefix gm
 
 # Headless autonomous drain (1 fresh ephemeral container per cycle, 0% context carry-over):
-./run-loop.sh --db gm --prefix gm --max 10
+./run-loop.sh --db gm --prefix gm --max 10 --idle-timeout 600
+
+# Watch live progress from another terminal/tmux pane:
+tail -f logs/run-loop-latest.log
+
+# Manual Forgejo <-> bd issue sync:
+./run-agent.sh --db gm --prefix gm -- forgejo-sync push
+./run-agent.sh --db gm --prefix gm -- forgejo-sync pull --repo <owner>/<repo>
 ```
-Inside interactive Pi: `/plan-loop <goal>` (clarify → recon → approve → create `bd` epic/beads) → `/run-cycle` (1 bead) or `/run-loop [max=10]` (drain queue) → `/hitl <id> pass|fail` → `/audit-loop`.
+Inside interactive Pi: `/plan-loop [goal | owner/repo]` → `/run-cycle` or `/run-loop [max=10]` → `/hitl <id> pass|fail` → `/audit-loop`.
 
 > **Note on agent & model tuning:** Selecting a model, sizing `contextWindow` / `maxTokens`, choosing `thinking` levels per persona (`pi-agent/agents/*.md`), and tuning sampling flags (e.g., `--repeat-penalty`) depend heavily on your hardware and model family—tuning the agent is intentionally left as an exercise for the user. Use `/audit-loop` after a few runs to inspect token usage, tool errors, and thinking loops.
 
 ## Host-Only Install (Without Containers)
-If you prefer running Pi directly on your host instead of inside the Docker container:
+If you prefer running Pi directly on your host:
 1. Install Pi extensions:
    ```bash
    pi install npm:@mjakl/pi-subagent
@@ -87,3 +109,6 @@ If you prefer running Pi directly on your host instead of inside the Docker cont
    bd init --prefix <prefix> --skip-agents --skip-hooks --non-interactive
    pi --tools +grep,+find,+ls
    ```
+
+## License
+[MIT](LICENSE)
