@@ -79,6 +79,9 @@ same_sig_count=0
 
 for cycle in $(seq 1 "$MAX_CYCLES"); do
   echo ""
+  echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Syncing Forgejo <-> bd issue trackers..."
+  run_bd_check "forgejo-sync sync || true"
+
   echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Checking bd queue..."
 
   # 1. Check for orphaned in-progress beads

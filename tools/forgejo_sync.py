@@ -297,8 +297,14 @@ def main() -> int:
     if args.action in ("pull", "sync"):
         if args.repo:
             sync_pull(client, args.bd_dir, args.repo)
-        elif args.action == "pull":
-            raise SystemExit("ERROR: --repo owner/repo is required for pull.")
+        else:
+            issues = export_bd_issues(args.bd_dir)
+            by_id = {i["id"]: i for i in issues}
+            repos = sorted({r for i in issues if (r := extract_repo(i, by_id))})
+            if not repos and args.action == "pull":
+                raise SystemExit("ERROR: --repo owner/repo is required when no Repo: entries exist in bd yet.")
+            for repo in repos:
+                sync_pull(client, args.bd_dir, repo)
     if args.action in ("push", "sync"):
         sync_push(client, args.bd_dir, args.repo)
     return 0
