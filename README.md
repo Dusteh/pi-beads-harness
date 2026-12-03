@@ -20,8 +20,8 @@ A small-context, guardrail-first workflow harness for running **Pi** (`pi-coding
 
 ## Layout
 - `pi-agent/AGENTS.md` — Global Pi guardrails & tool preferences.
-- `pi-agent/agents/` — `@mjakl/pi-subagent` personas (`builder`, `reviewer`, `auditor`, `explore`), each with scoped tool allowlists, thinking levels, and inactivity watchdogs.
-- `pi-agent/prompts/` — Slash commands (`/run-cycle`, `/work-bead`, `/review-bead`, `/plan-beads`, `/hitl`, `/audit-loop`).
+- `pi-agent/agents/` — `@mjakl/pi-subagent` personas (`planner`, `builder`, `reviewer`, `auditor`, `explore`), each with scoped tool allowlists, thinking levels, and inactivity watchdogs.
+- `pi-agent/prompts/` — Slash commands (`/plan-loop`, `/plan-beads`, `/run-cycle`, `/work-bead`, `/review-bead`, `/hitl`, `/audit-loop`).
 - `config/` — Reference configs for Docker Model Runner (`models.example.json`, `models.container.json`), Pi extensions (`settings.example.json`), and Lua LSP (`.pi-lsp.lua.json`).
 - `setup.sh` — Guided fresh-install script for host prerequisites, Forgejo, Beads Dolt DB, and the ephemeral agent image.
 - `install.sh` — Installs (copies or symlinks with `--link`) `pi-agent/` into `~/.pi/agent/` for host-side Pi usage.
@@ -60,7 +60,7 @@ cd pi-beads-harness
 ```bash
 docker compose run --rm agent
 ```
-Inside Pi: `/plan-beads <goal>` → `/run-cycle` → `/hitl <id> pass|fail` → `/audit-loop`.
+Inside Pi: `/plan-loop <goal>` (clarify → recon → approve → create `bd` epic/beads) → `/run-cycle` → `/hitl <id> pass|fail` → `/audit-loop`.
 
 > **Note on agent & model tuning:** Selecting a model, sizing `contextWindow` / `maxTokens`, choosing `thinking` levels per persona (`pi-agent/agents/*.md`), and tuning sampling flags (e.g., `--repeat-penalty`) depend heavily on your hardware and model family—tuning the agent is intentionally left as an exercise for the user. Use `/audit-loop` after a few runs to inspect token usage, tool errors, and thinking loops.
 
