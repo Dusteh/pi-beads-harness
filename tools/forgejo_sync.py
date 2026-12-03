@@ -27,7 +27,7 @@ import urllib.request
 from pathlib import Path
 
 BD_MARKER_RE = re.compile(r"<!--\s*bd-id:\s*([A-Za-z0-9._-]+)\s*-->")
-REPO_LINE_RE = re.compile(r"^Repo:\s*([^\s]+)", re.MULTILINE)
+REPO_LINE_RE = re.compile(r"^Repo:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", re.MULTILINE)
 
 LABEL_COLORS = {
     "epic": "#7057ff",
