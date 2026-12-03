@@ -47,4 +47,36 @@ EOF
   fi
 fi
 
+# Bead-driven auto-clone: if BEAD_ID is set, read Repo: from the bead and clone it before Pi starts
+if [[ -n "${BEAD_ID:-}" && -d .beads ]]; then
+  repo_spec="$(bd show "$BEAD_ID" --json 2>/dev/null | python3 -c '
+import json, re, sys
+s = sys.stdin.read()
+i = s.find("[")
+if i == -1: sys.exit(0)
+items = json.loads(s[i:])
+desc = (items[0].get("description") or "") if items else ""
+m = re.search(r"^Repo:\s*([A-Za-z0-9_.:/@-]+)", desc, re.MULTILINE)
+if m: print(m.group(1).rstrip("/"))
+' || true)"
+  if [[ -n "$repo_spec" ]]; then
+    if [[ "$repo_spec" == http://* || "$repo_spec" == https://* || "$repo_spec" == git@* ]]; then
+      clone_url="$repo_spec"
+    elif [[ "$repo_spec" == */* ]]; then
+      clone_url="${GIT_REMOTE_BASE:-http://forgejo:3000}/${repo_spec%.git}.git"
+    elif [[ -n "${GIT_USER:-}" ]]; then
+      clone_url="${GIT_REMOTE_BASE:-http://forgejo:3000}/${GIT_USER}/${repo_spec%.git}.git"
+    else
+      clone_url=""
+    fi
+    if [[ -n "$clone_url" ]]; then
+      repo_dir="$(basename "${clone_url%.git}")"
+      if [[ ! -d "./${repo_dir}/.git" ]]; then
+        echo "[entrypoint] Pre-cloning ${clone_url} -> ./${repo_dir} (from bead ${BEAD_ID})..."
+        git clone "$clone_url" "./${repo_dir}" || true
+      fi
+    fi
+  fi
+fi
+
 exec "$@"

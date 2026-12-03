@@ -101,6 +101,7 @@ run_watched_pi() {
   local prompt="$3"
   local log_file="$4"
   local timeout_flag="$5"
+  local bead_id="${6:-}"
 
   ACTIVE_CONTAINER="$container_name"
   rm -f "$timeout_flag"
@@ -134,6 +135,7 @@ run_watched_pi() {
   docker compose run --rm -T --name "$container_name" \
     -e "BEADS_DB=${BEADS_DB_ARG}" \
     -e "BEADS_PREFIX=${BEADS_PREFIX_ARG}" \
+    -e "BEAD_ID=${bead_id}" \
     agent pi --tools "$tools_arg" --no-session --mode json "$prompt" < /dev/null \
     | python3 -u -c '
 import json, sys, datetime, time
@@ -324,7 +326,7 @@ print(items[0]["id"] if items else "")
     DECOMPOSE_PROMPT="$(load_prompt "$SCRIPT_DIR/pi-agent/prompts/decompose-bead.md" "$decomp_id")"
     decomp_log="$(mktemp)"
     decomp_timeout="$(mktemp -u)"
-    run_watched_pi "pi-loop-$$-decomp-${cycle}" "read,grep,find,ls,bash" "$DECOMPOSE_PROMPT" "$decomp_log" "$decomp_timeout"
+    run_watched_pi "pi-loop-$$-decomp-${cycle}" "read,grep,find,ls,bash" "$DECOMPOSE_PROMPT" "$decomp_log" "$decomp_timeout" "$decomp_id"
     drc="$LAST_PI_RC"
     if [[ -f "$decomp_timeout" ]]; then
       echo "[STOP] Planner timed out decomposing ${decomp_id}; escalating to needs-hitl." >&2
@@ -375,11 +377,24 @@ PY
     same_sig_count=0
   fi
 
+  # Pick the top bead ID so entrypoint.sh can deterministically pre-clone its Repo:
+  next_bead_id="$(python3 -c '
+import ast, re, sys
+s = sys.argv[1]
+for key in ("bugs", "revs", "tasks"):
+    m = re.search(key + r"=(\[.*?\])", s)
+    if m:
+        arr = ast.literal_eval(m.group(1))
+        if arr:
+            print(arr[0])
+            break
+' "$queue_sig")"
+
   # 4. Run one fresh, headless, ephemeral Pi container with idle watchdog
-  echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Launching fresh ephemeral agent container..."
+  echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Launching fresh ephemeral agent container (target=${next_bead_id})..."
   cycle_log="$(mktemp)"
   timeout_flag="$(mktemp -u)"
-  run_watched_pi "pi-loop-$$-c${cycle}" "+grep,+find,+ls" "$CYCLE_PROMPT" "$cycle_log" "$timeout_flag"
+  run_watched_pi "pi-loop-$$-c${cycle}" "+grep,+find,+ls" "$CYCLE_PROMPT" "$cycle_log" "$timeout_flag" "$next_bead_id"
   rc="$LAST_PI_RC"
 
   if [[ -f "$timeout_flag" ]]; then
