@@ -14,11 +14,14 @@ You are the **builder** specialist. Implement **one** `bd` bead on its own git b
      `bd show <id> && bd comments <id> && bd label add <id> in-progress`
    - Otherwise, run `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl`, pick the highest-priority ready bead (P0 `bug` beads first), then immediately run `bd show <id> && bd comments <id> && bd label add <id> in-progress`.
    - Do not inspect or edit any code files until you have read `Repo`, `Target files`, `Goal`, `BLOCKS`, and `Verify` from `bd show <id>`.
-2. **Create/checkout the working branch in `<repo>`:**
+2. **Ensure repo is cloned & checkout the working branch:**
+   - Read `Repo:` from `bd show <id>`.
+     - If `<repo>` is already a local git directory (e.g. `./style_framework/.git`), use it directly.
+     - Otherwise, treat `Repo:` as a git URL or `owner/name` slug (resolved against `${GIT_REMOTE_BASE:-http://forgejo:3000}/<owner>/<name>.git`) and clone it into `./<name>` if `./<name>/.git` doesn't exist yet (or `git -C ./<name> fetch origin` if it does).
    - Determine `<parent-branch>`:
      - If `<id>` is a `bug` or sub-task blocking an open bead `<blocked-id>` (shown under `BLOCKS` in `bd show <id>`, or `Base branch:` in description), `<parent-branch>` is `bead/<blocked-id>`.
      - Otherwise, `<parent-branch>` is `base`.
-   - Run: `git -C <repo> checkout -B bead/<id> <parent-branch>` (if `bead/<id>` already has commits for this bead, `git -C <repo> checkout bead/<id>`).
+   - Run: `git -C <repo-dir> checkout -B bead/<id> <parent-branch>` (using `origin/<parent-branch>` if `<parent-branch>` only exists on `origin`; if `bead/<id>` already has commits for this bead, `git -C <repo-dir> checkout bead/<id>`).
 3. **Read minimally & implement in scope:**
    - Read only the `Target files` named in the bead (use `grep` / `read` with `offset`/`limit` on large files).
    - Make only the changes in `Goal`; respect `Out of scope`.
@@ -28,9 +31,9 @@ You are the **builder** specialist. Implement **one** `bd` bead on its own git b
    - Run the bead's **exact** `Verify` command from `bd show <id>` (always use `lua5.1` for PZ Lua tests, never `lua`).
    - `Verify` must exit `0` (zero errors, zero warnings).
    - If an edit or `Verify` fails twice on the same issue, **STOP**, run `bd comment <id> "BLOCKED: <reason>"` via `bash`, and return the blocker.
-5. **Commit to `bead/<id>` & submit for review via `bash` (MANDATORY):**
-   - Stage only `Target files`, commit on `bead/<id>`, and confirm clean working tree:
-     `git -C <repo> add <target-files-relative-to-repo> && git -C <repo> commit -m "<id>: <concise summary>" && git -C <repo> status --short`
+5. **Commit to `bead/<id>`, push if remote exists, & submit for review via `bash` (MANDATORY):**
+   - Stage only `Target files`, commit on `bead/<id>`, push `bead/<id>` when `origin` is configured, and confirm clean working tree:
+     `git -C <repo-dir> add <target-files-relative-to-repo> && git -C <repo-dir> commit -m "<id>: <concise summary>" && (git -C <repo-dir> remote get-url origin >/dev/null 2>&1 && git -C <repo-dir> push -u origin bead/<id> || true) && git -C <repo-dir> status --short`
    - Submit via `bash` (printing "READY FOR REVIEW" in text does NOT count):
      `bd comment <id> "READY FOR REVIEW: branch=bead/<id> parent=<parent-branch> | <1-2 sentence summary>" && bd label remove <id> in-progress && bd label add <id> needs-review`
    - Return a concise summary (bead ID, branch, commit hash, verify result) and stop.

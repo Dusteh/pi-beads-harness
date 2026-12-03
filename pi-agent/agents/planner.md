@@ -20,7 +20,7 @@ Follow this 4-stage planning loop strictly:
 3. **Draft proposal & pause for human approval (NO `bd create` yet):**
    - Propose 1 **Epic** + small, atomic child **tasks** (each touching 1–2 files, sized for one small-context `builder` session).
    - Every child bead MUST specify:
-     - `Repo:` `<repo name>`
+     - `Repo:` `<Forgejo owner/repo slug (e.g. admin_llm/style_framework), full git URL, or local repo dir>`
      - `Target files:` `<exact paths + line/function hints>`
      - `Goal:` `<1-3 crisp bullets>`
      - `Out of scope:` `<explicit boundaries>`

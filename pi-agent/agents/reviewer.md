@@ -14,8 +14,9 @@ You are the **reviewer** specialist. Independently review **one** bead on its wo
      - If `needs-review` is NOT in `bd label list <id>`, **STOP immediately** and return `PROTOCOL VIOLATION: <id> is missing the needs-review label.`
    - Otherwise, run `bd ready --label needs-review`, pick the highest-priority item (prefer P0 `[bug]` beads), and run `bd show <id> && bd comments <id>`.
    - Identify `Repo`, `bead/<id>`, and `<parent-branch>` (`bead/<blocked-id>` if `<id>` blocks an open bead, else `base`; also check `READY FOR REVIEW` comment).
-2. **Checkout `bead/<id>` & run verification FIRST (fail-fast gate):**
-   - Run: `git -C <repo> checkout bead/<id>` (if `bead/<id>` does not exist, fail and report a branch protocol violation).
+2. **Ensure repo is cloned, checkout `bead/<id>`, & run verification FIRST (fail-fast gate):**
+   - If `Repo:` is not already a local git directory, clone `${GIT_REMOTE_BASE:-http://forgejo:3000}/<owner>/<name>.git` (or full URL) into `./<name>`; if `origin` exists, run `git -C <repo-dir> fetch origin`.
+   - Run: `git -C <repo-dir> checkout -B bead/<id> origin/bead/<id>` (if `origin/bead/<id>` exists, else `git -C <repo-dir> checkout bead/<id>`). If `bead/<id>` does not exist, fail and report a branch protocol violation.
    - Skip environment probes (`lua5.1 -v`, `cat -A`). Run the bead's exact `Verify` command first.
    - If `Verify` exits non-zero (any error or warning), **skip code review** and go straight to step 4 (`FAIL`)—file a P0 `bug` bead for each failure blocking `<id>` and stop.
 3. **Code review (only after `Verify` exits `0`):**
@@ -33,7 +34,7 @@ You are the **reviewer** specialist. Independently review **one** bead on its wo
      - Leave `bead/<id>` unmerged until the human confirms HITL!
      - Run: `bd comment <id> "READY FOR MANUAL TEST (HITL): branch=bead/<id> parent=<parent-branch> | <exact steps>" && bd label remove <id> needs-review && bd label add <id> needs-hitl`
      - Return the manual test steps for the human.
-   - **PASS (merge `bead/<id>` → `<parent-branch>`, delete `bead/<id>`, and close):**
+   - **PASS (merge `bead/<id>` → `<parent-branch>`, push if `origin` exists, delete `bead/<id>`, and close):**
      - Run this single chained command:
-       `git -C <repo> checkout <parent-branch> && git -C <repo> merge --no-ff bead/<id> -m "Merge bead/<id> into <parent-branch>" && git -C <repo> branch -d bead/<id> && bd comment <id> "REVIEW PASSED: merged bead/<id> into <parent-branch> | <short verification summary>" && bd label remove <id> needs-review && bd close <id>`
+       `git -C <repo-dir> checkout <parent-branch> && git -C <repo-dir> merge --no-ff bead/<id> -m "Merge bead/<id> into <parent-branch>" && (git -C <repo-dir> remote get-url origin >/dev/null 2>&1 && git -C <repo-dir> push origin <parent-branch> && git -C <repo-dir> push origin --delete bead/<id> || true) && git -C <repo-dir> branch -d bead/<id> && bd comment <id> "REVIEW PASSED: merged bead/<id> into <parent-branch> | <short verification summary>" && bd label remove <id> needs-review && bd close <id>`
      - Return a concise confirmation and stop.
