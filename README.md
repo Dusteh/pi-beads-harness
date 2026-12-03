@@ -56,11 +56,15 @@ cd pi-beads-harness
    - Push your repo(s) and enable branch protection on `base` so `builder` can only push `bead/*` branches.
 5. Build the ephemeral Pi coding container (`docker compose --profile agent build`).
 
-### 3. Launch an ephemeral agent session
+### 3. Launch an agent session (interactive or headless)
 ```bash
-docker compose run --rm agent
+# Interactive Pi session:
+./run-agent.sh --db gm --prefix gm
+
+# Headless autonomous drain (1 fresh ephemeral container per cycle, 0% context carry-over):
+./run-loop.sh --db gm --prefix gm --max 10
 ```
-Inside Pi: `/plan-loop <goal>` (clarify → recon → approve → create `bd` epic/beads) → `/run-cycle` (1 bead) or `/run-loop [max=10]` (drain queue) → `/hitl <id> pass|fail` → `/audit-loop`.
+Inside interactive Pi: `/plan-loop <goal>` (clarify → recon → approve → create `bd` epic/beads) → `/run-cycle` (1 bead) or `/run-loop [max=10]` (drain queue) → `/hitl <id> pass|fail` → `/audit-loop`.
 
 > **Note on agent & model tuning:** Selecting a model, sizing `contextWindow` / `maxTokens`, choosing `thinking` levels per persona (`pi-agent/agents/*.md`), and tuning sampling flags (e.g., `--repeat-penalty`) depend heavily on your hardware and model family—tuning the agent is intentionally left as an exercise for the user. Use `/audit-loop` after a few runs to inspect token usage, tool errors, and thinking loops.
 

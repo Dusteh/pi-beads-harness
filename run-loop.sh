@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+BEADS_DB_ARG="gm"
+BEADS_PREFIX_ARG="gm"
+MAX_CYCLES=10
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --db)
+      BEADS_DB_ARG="$2"
+      shift 2
+      ;;
+    --prefix)
+      BEADS_PREFIX_ARG="$2"
+      shift 2
+      ;;
+    --max)
+      MAX_CYCLES="$2"
+      shift 2
+      ;;
+    -h|--help)
+      echo "Usage: $0 [--db <beads-db>] [--prefix <prefix>] [--max <cycles=10>]"
+      echo "Runs one fresh ephemeral Pi agent container per cycle (headless, 0% carry-over context) until the bd queue drains."
+      exit 0
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+cd "$SCRIPT_DIR"
+
+# Build the headless /run-cycle prompt body (strip YAML frontmatter and empty $1 placeholder)
+CYCLE_PROMPT="$(python3 - "$SCRIPT_DIR/pi-agent/prompts/run-cycle.md" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+if text.startswith("---\n"):
+    end = text.find("\n---\n", 4)
+    if end != -1:
+        text = text[end + 5:]
+text = text.replace("${1:-}", "").replace("${1:-from Step 1 or bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan}", "from Step 1 or bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan")
+print(text.strip())
+PY
+)"
+
+run_bd_check() {
+  local cmd="$1"
+  docker compose run --rm -T \
+    -e "BEADS_DB=${BEADS_DB_ARG}" \
+    -e "BEADS_PREFIX=${BEADS_PREFIX_ARG}" \
+    agent bash -lc "$cmd"
+}
+
+echo "=== pi-beads-harness: Headless Loop (db=${BEADS_DB_ARG}, max=${MAX_CYCLES}) ==="
+
+last_sig=""
+same_sig_count=0
+
+for cycle in $(seq 1 "$MAX_CYCLES"); do
+  echo ""
+  echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Checking bd queue..."
+
+  # 1. Check for orphaned in-progress beads
+  orphans="$(run_bd_check "bd list --label in-progress --json 2>/dev/null || echo '[]'")"
+  orphan_count="$(python3 -c 'import json,sys; s=sys.stdin.read(); i=s.find("["); print(len(json.loads(s[i:])) if i!=-1 else 0)' <<< "$orphans")"
+  if [[ "$orphan_count" -gt 0 ]]; then
+    echo "[STOP] Orphaned in-progress bead(s) detected. Resolve before continuing:" >&2
+    run_bd_check "bd list --label in-progress"
+    exit 2
+  fi
+
+  # 2. Check if any workable bug, ready review, or ready task exists
+  queue_sig="$(run_bd_check '
+    python3 - <<'\''PY'\''
+import json, subprocess
+def ids(args):
+    r = subprocess.run(["bd"] + args + ["--json"], capture_output=True, text=True)
+    s = r.stdout
+    i = s.find("[")
+    if i == -1: return []
+    return [x["id"] for x in json.loads(s[i:])]
+bugs = ids(["ready", "--type", "bug", "--exclude-label=in-progress,needs-review,needs-hitl,needs-plan"])
+revs = ids(["ready", "--label", "needs-review"])
+tasks = ids(["ready", "--type", "task", "--exclude-label=in-progress,needs-review,needs-hitl,needs-plan"])
+print(f"bugs={bugs} revs={revs} tasks={tasks}")
+PY
+  ')"
+  echo "  Queue: $queue_sig"
+
+  if [[ "$queue_sig" == "bugs=[] revs=[] tasks=[]" ]]; then
+    echo "=== Queue drained! No workable bugs, reviews, or tasks remain. ==="
+    break
+  fi
+
+  # Circuit-breaker: stop if the exact same queue signature repeats 3 times (no progress)
+  if [[ "$queue_sig" == "$last_sig" ]]; then
+    same_sig_count=$((same_sig_count + 1))
+    if [[ "$same_sig_count" -ge 2 ]]; then
+      echo "[STOP] Circuit-breaker: queue state unchanged across 3 consecutive cycles ($queue_sig)." >&2
+      exit 3
+    fi
+  else
+    last_sig="$queue_sig"
+    same_sig_count=0
+  fi
+
+  # 3. Run one fresh, headless, ephemeral Pi container for this cycle
+  echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Launching fresh ephemeral agent container..."
+  cycle_log="$(mktemp)"
+  set +e
+  docker compose run --rm -T \
+    -e "BEADS_DB=${BEADS_DB_ARG}" \
+    -e "BEADS_PREFIX=${BEADS_PREFIX_ARG}" \
+    agent pi --tools +grep,+find,+ls --no-session --print "$CYCLE_PROMPT" \
+    | tee "$cycle_log"
+  rc="${PIPESTATUS[0]}"
+  set -e
+
+  if [[ "$rc" -ne 0 ]]; then
+    echo "[STOP] Cycle ${cycle} exited with code ${rc}." >&2
+    rm -f "$cycle_log"
+    exit "$rc"
+  fi
+
+  if grep -qE 'BUILDER PROTOCOL VIOLATION|PROTOCOL VIOLATION:|BLOCKED:' "$cycle_log"; then
+    echo "[STOP] Circuit-breaker tripped in cycle ${cycle} (BLOCKED or PROTOCOL VIOLATION)." >&2
+    rm -f "$cycle_log"
+    exit 4
+  fi
+  rm -f "$cycle_log"
+done
+
+echo ""
+echo "=== Final Status ==="
+run_bd_check "bd status && echo '' && echo '--- ACTION NEEDED (HITL) ---' && bd list --label needs-hitl"
