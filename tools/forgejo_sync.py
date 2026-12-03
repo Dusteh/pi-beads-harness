@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -88,13 +89,19 @@ class ForgejoClient:
         if data is not None:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                raw = resp.read().decode("utf-8")
-                return json.loads(raw) if raw else {}
-        except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"Forgejo {method} {path} -> HTTP {e.code}: {body}") from e
+        for attempt in range(5):
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    raw = resp.read().decode("utf-8")
+                    return json.loads(raw) if raw else {}
+            except urllib.error.HTTPError as e:
+                body = e.read().decode("utf-8", errors="replace")
+                raise RuntimeError(f"Forgejo {method} {path} -> HTTP {e.code}: {body}") from e
+            except urllib.error.URLError:
+                if attempt == 4:
+                    raise
+                time.sleep(2)
+        return {}
 
     def list_issues(self, repo: str, state: str = "all") -> list[dict]:
         issues: list[dict] = []
