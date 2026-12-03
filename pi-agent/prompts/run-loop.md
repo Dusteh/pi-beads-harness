@@ -2,7 +2,7 @@
 description: "Continuously run sequential build -> review cycles until no workable bugs, reviews, or tasks remain (with safety circuit-breakers)"
 argument-hint: "[max-cycles=10]"
 ---
-Run sequential build → review cycles continuously until the queue has **no workable beads left** (or a safety circuit-breaker trips). Run subagents **one at a time** (never in parallel—the local GPU runs `--parallel 1`). **Do not `read` project source or test files in this coordinator session.**
+Run sequential build → review cycles continuously until the queue has **no workable beads left** (or a safety circuit-breaker trips). Run subagents **one at a time** (never in parallel—the local GPU runs `--parallel 1`). **Do not `read` project source or test files in this coordinator session.** **Never pass a `session` parameter when calling `builder` or `reviewer`** (omitting `session` guarantees a strictly fresh, ephemeral context every call).
 
 Max cycles for this run: `${1:-10}`
 
