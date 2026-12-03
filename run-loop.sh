@@ -79,7 +79,9 @@ s = sys.stdin.read()
 i = s.find("[")
 items = json.loads(s[i:]) if i != -1 else []
 for x in items:
-    print(f"{x[\"id\"]}\t{x.get(\"title\", \"\")}")
+    bid = x.get("id", "")
+    title = x.get("title", "")
+    print(f"{bid}\t{title}")
 ' <<< "$orphans")"
 
   if [[ -n "$orphan_lines" ]]; then
