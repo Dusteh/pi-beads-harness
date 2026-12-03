@@ -199,7 +199,18 @@ def sync_push(client: ForgejoClient, bd_dir: str | None, filter_repo: str | None
             bid = issue["id"]
             title = f"[{bid}] {issue['title']}"
             state = "closed" if issue.get("status") == "closed" else "open"
-            body = f"{(issue.get('description') or '').rstrip()}\n\n<!-- bd-id: {bid} -->\n"
+            desc_body = (issue.get("description") or "").rstrip()
+            comments = issue.get("comments") or []
+            if comments:
+                notes = []
+                for c in comments[-10:]:
+                    ts = (c.get("created_at") or "")[:19].replace("T", " ")
+                    txt = (c.get("text") or c.get("body") or "").strip()
+                    if txt:
+                        notes.append(f"- **{ts}**: {txt}")
+                if notes:
+                    desc_body = f"{desc_body}\n\n### Activity & Review Findings\n" + "\n".join(notes)
+            body = f"{desc_body}\n\n<!-- bd-id: {bid} -->\n"
 
             label_names: list[str] = []
             if issue.get("issue_type"):

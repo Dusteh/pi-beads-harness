@@ -25,15 +25,13 @@ Act as an independent reviewer for **one** bead. **Do not edit code files during
        `bd create --type bug --priority 0 --parent <epic-id> --title "<concise fix>" --description "Repo: <repo>\nBase branch: bead/<id>\nTarget files: ...\nGoal: ...\nOut of scope: ...\nVerify: ..."`
      - Make each defect bead block `<id>`:
        `bd dep add <id> <bug-id>`
-     - Keep `<id>` labeled `needs-review` (automatically blocked until all P0 defect beads close):
-       `bd comment <id> "REVIEW FAILED: filed P0 defect beads <ids>"`
-     - Stop and report the filed defect beads.
+     - Keep `<id>` labeled `needs-review` (automatically blocked until all P0 defect beads close) and record your **concrete findings** (`Verify` output, `file:line` defects, and filed P0 IDs) on `<id>`:
+       `bd comment <id> "REVIEW FAILED (base branch: bead/<id>): <bulleted findings with file:line and Verify result> | Filed P0 defects: <ids>" && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)`
+     - Stop and report the findings and filed defect beads.
    - **PASS, BUT REQUIRES MANUAL / IN-GAME TEST (`Manual test (HITL)` present or UI/in-game behavior changed):**
-     - `bd comment <id> "READY FOR MANUAL TEST (HITL): <exact steps for the user to verify in game>"`
-     - `bd label remove <id> needs-review`
-     - `bd label add <id> needs-hitl`
+     - `bd comment <id> "READY FOR MANUAL TEST (HITL): <review findings + exact steps for the user to verify in game>" && bd label remove <id> needs-review && bd label add <id> needs-hitl && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)`
      - Stop and ask the user to run the manual test and confirm pass/fail.
-   - **PASS (merge `bead/<id>` → `<parent-branch>`, delete `bead/<id>`, and close):**
+   - **PASS (merge `bead/<id>` → `<parent-branch>`, delete `bead/<id>`, record findings, and close):**
      - Run this single chained command:
-       `git -C <repo> checkout <parent-branch> && git -C <repo> merge --no-ff bead/<id> -m "Merge bead/<id> into <parent-branch>" && git -C <repo> branch -d bead/<id> && bd comment <id> "REVIEW PASSED: merged bead/<id> into <parent-branch> | <short verification summary>" && bd label remove <id> needs-review && bd close <id>`
+       `git -C <repo> checkout <parent-branch> && git -C <repo> merge --no-ff bead/<id> -m "Merge bead/<id> into <parent-branch>" && git -C <repo> branch -d bead/<id> && bd comment <id> "REVIEW PASSED: merged bead/<id> into <parent-branch> | Findings: <Verify result, files/lines checked, edge cases verified>" && bd label remove <id> needs-review && bd close <id> && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)`
      - Then report that the bead is closed and stop.

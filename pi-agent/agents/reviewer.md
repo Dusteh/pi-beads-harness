@@ -24,19 +24,20 @@ You are the **reviewer** specialist. Independently review **one** bead on its wo
    - Run `git -C <repo> diff --stat <parent-branch>...HEAD` and `git -C <repo> diff <parent-branch>...HEAD`.
    - `read` **only** the files/lines listed in `Target files` if more context is needed. Never read or lint files outside `Target files` (such as `tests/offline.lua`) just because they appear in `Verify`.
    - Check every `Goal` bullet, `Out of scope`, Lua 5.1 compatibility, `return SF`, `pcall` around callbacks, nil guards, and PZ API accuracy.
-4. **Decide outcome (pick exactly one):**
+4. **Record findings on `<id>` & decide outcome (pick exactly one):**
    - **FAIL:** For each distinct defect, file a separate atomic P0 `bug` bead under the **epic** (NEVER `--parent <task-id>` and NEVER label the new bug `needs-review`), and wire it as a blocker of `<id>`:
      - `bd create --type bug --priority 0 --parent <epic-id> --title "<concise fix>" --description "Repo: <repo>\nBase branch: bead/<id>\nTarget files: ...\nGoal: ...\nOut of scope: ...\nVerify: ..."`
      - `bd dep add <id> <bug-id>` *(required so `<id>` is blocked until `<bug-id>` closes!)*
      - Verify `bd label list <bug-id>` does NOT contain `needs-review` (if it does, run `bd label remove <bug-id> needs-review`).
-     - Leave `bead/<id>` unmerged and labeled `needs-review`:
-       `bd comment <id> "REVIEW FAILED: filed P0 defect beads <ids> (base branch: bead/<id>)"`
-     - Return the filed IDs.
+     - Update `<id>` with your **concrete findings** (exact `Verify` failure or `file:line` defects found + filed P0 IDs) and sync to Forgejo:
+       `bd comment <id> "REVIEW FAILED (base branch: bead/<id>): <bulleted findings with file:line and Verify result> | Filed P0 defects: <ids>" && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)`
+     - Return the findings and filed IDs.
    - **PASS + MANUAL TEST REQUIRED (`Manual test (HITL)` present or UI/in-game behavior changed):**
      - Leave `bead/<id>` unmerged until the human confirms HITL!
-     - Run: `bd comment <id> "READY FOR MANUAL TEST (HITL): branch=bead/<id> parent=<parent-branch> | <exact steps>" && bd label remove <id> needs-review && bd label add <id> needs-hitl`
-     - Return the manual test steps for the human.
-   - **PASS (merge `bead/<id>` → `<parent-branch>`, push if `origin` exists, delete `bead/<id>`, and close):**
+     - Record your code-review & automated-verify findings plus exact manual test steps on `<id>` and sync:
+       `bd comment <id> "READY FOR MANUAL TEST (HITL): branch=bead/<id> parent=<parent-branch> | Review findings: <checks/files verified> | Manual steps: <exact steps>" && bd label remove <id> needs-review && bd label add <id> needs-hitl && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)`
+     - Return the findings and manual test steps for the human.
+   - **PASS (merge `bead/<id>` → `<parent-branch>`, push if `origin` exists, delete `bead/<id>`, record findings, and close):**
      - Run this single chained command:
-       `git -C <repo-dir> checkout <parent-branch> && git -C <repo-dir> merge --no-ff bead/<id> -m "Merge bead/<id> into <parent-branch>" && (git -C <repo-dir> remote get-url origin >/dev/null 2>&1 && git -C <repo-dir> push origin <parent-branch> && git -C <repo-dir> push origin --delete bead/<id> || true) && git -C <repo-dir> branch -d bead/<id> && bd comment <id> "REVIEW PASSED: merged bead/<id> into <parent-branch> | <short verification summary>" && bd label remove <id> needs-review && bd close <id>`
+       `git -C <repo-dir> checkout <parent-branch> && git -C <repo-dir> merge --no-ff bead/<id> -m "Merge bead/<id> into <parent-branch>" && (git -C <repo-dir> remote get-url origin >/dev/null 2>&1 && git -C <repo-dir> push origin <parent-branch> && git -C <repo-dir> push origin --delete bead/<id> || true) && git -C <repo-dir> branch -d bead/<id> && bd comment <id> "REVIEW PASSED: merged bead/<id> into <parent-branch> | Findings: <Verify result, files/lines checked, edge cases verified>" && bd label remove <id> needs-review && bd close <id> && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)`
      - Return a concise confirmation and stop.
