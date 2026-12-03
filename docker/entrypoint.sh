@@ -16,17 +16,34 @@ if [[ -n "${GIT_USER:-}" && -n "${GIT_TOKEN:-}" && -n "${GIT_REMOTE_BASE:-}" ]];
   git config --global credential.helper store
 fi
 
-# Connect /work to the shared Beads Dolt SQL server (repos are cloned on-demand per bead)
-if [[ ! -d /work/.beads && -n "${BEADS_DOLT_SERVER_HOST:-}" ]]; then
-  db_name="${BEADS_DB:-beads}"
-  prefix="${BEADS_PREFIX:-bd}"
-  bd init --server \
-    --server-host "${BEADS_DOLT_SERVER_HOST}" \
-    --server-port "${BEADS_DOLT_SERVER_PORT:-3306}" \
-    --server-user "${BEADS_DOLT_SERVER_USER:-root}" \
-    --database "$db_name" \
-    --prefix "$prefix" \
-    --skip-agents --skip-hooks --non-interactive >/dev/null 2>&1 || true
+# Connect workspace to the shared Beads Dolt SQL server (repos are cloned on-demand per bead)
+if [[ ! -d .beads && -n "${BEADS_DOLT_SERVER_HOST:-}" ]]; then
+  db_name="${BEADS_DB:-gm}"
+  prefix="${BEADS_PREFIX:-gm}"
+  mkdir -p .beads
+  cat > .beads/metadata.json <<EOF
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "server",
+  "dolt_server_host": "${BEADS_DOLT_SERVER_HOST}",
+  "dolt_server_port": ${BEADS_DOLT_SERVER_PORT:-3306},
+  "dolt_server_user": "${BEADS_DOLT_SERVER_USER:-root}",
+  "dolt_database": "${db_name}"
+}
+EOF
+  printf '%s\n' "${BEADS_DOLT_SERVER_PORT:-3306}" > .beads/dolt-server.port
+  # If this database doesn't exist on beads-db yet, initialize it cleanly
+  if ! bd status >/dev/null 2>&1; then
+    rm -rf .beads
+    bd init --server \
+      --server-host "${BEADS_DOLT_SERVER_HOST}" \
+      --server-port "${BEADS_DOLT_SERVER_PORT:-3306}" \
+      --server-user "${BEADS_DOLT_SERVER_USER:-root}" \
+      --database "$db_name" \
+      --prefix "$prefix" \
+      --skip-agents --skip-hooks --non-interactive
+  fi
 fi
 
 exec "$@"

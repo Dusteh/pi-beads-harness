@@ -42,7 +42,7 @@ services:
       - agent
     stdin_open: true
     tty: true
-    working_dir: /work
+    working_dir: /home/agent/work
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -66,7 +66,7 @@ services:
       - ./pi-agent/prompts:/home/agent/.pi/agent/prompts:ro
       - ./config/models.container.json:/home/agent/.pi/agent/models.json:ro
       - ./config/settings.example.json:/home/agent/.pi/agent/settings.json:ro
-      - ./config/.pi-lsp.lua.json:/work/.pi-lsp.json:ro
+      - ./config/.pi-lsp.lua.json:/home/agent/work/.pi-lsp.json:ro
     networks:
       - harness-net
 

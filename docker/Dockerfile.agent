@@ -35,16 +35,16 @@ RUN luals_arch="$( [ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "x64" )" 
        > /usr/local/bin/lua-language-server \
     && chmod +x /usr/local/bin/lua-language-server
 
-# Create non-root agent user and workspace
+# Create non-root agent user and workspace (under /home/agent so bd can write work.gate.lock)
 RUN useradd -m -s /bin/bash agent \
-    && mkdir -p /work /home/agent/.pi/agent/sessions \
-    && chown -R agent:agent /work /home/agent
+    && mkdir -p /home/agent/work /home/agent/.pi/agent/sessions \
+    && chown -R agent:agent /home/agent
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
 USER agent
-WORKDIR /work
+WORKDIR /home/agent/work
 
 # Verify all required CLIs work as the non-root agent user (fail build if any missing)
 RUN for cmd in pi bd lua-language-server lua5.1 luacheck ast-grep rg fd jq shellcheck git; do \
