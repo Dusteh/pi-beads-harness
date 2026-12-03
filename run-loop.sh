@@ -34,6 +34,12 @@ while [[ $# -gt 0 ]]; do
 done
 
 cd "$SCRIPT_DIR"
+mkdir -p "$SCRIPT_DIR/logs"
+RUN_LOG="$SCRIPT_DIR/logs/run-loop-$(date +%Y%m%d-%H%M%S).log"
+ln -sfn "$(basename "$RUN_LOG")" "$SCRIPT_DIR/logs/run-loop-latest.log"
+exec > >(tee -a "$RUN_LOG") 2>&1
+
+echo "Live log: $RUN_LOG (follow from another terminal: tail -f $SCRIPT_DIR/logs/run-loop-latest.log)"
 
 # Build the headless /run-cycle prompt body (strip YAML frontmatter and empty $1 placeholder)
 CYCLE_PROMPT="$(python3 - "$SCRIPT_DIR/pi-agent/prompts/run-cycle.md" <<'PY'
@@ -109,15 +115,46 @@ PY
     same_sig_count=0
   fi
 
-  # 3. Run one fresh, headless, ephemeral Pi container for this cycle
+  # 3. Run one fresh, headless, ephemeral Pi container with live streaming progress
   echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Launching fresh ephemeral agent container..."
   cycle_log="$(mktemp)"
   set +e
   docker compose run --rm -T \
     -e "BEADS_DB=${BEADS_DB_ARG}" \
     -e "BEADS_PREFIX=${BEADS_PREFIX_ARG}" \
-    agent pi --tools +grep,+find,+ls --no-session --print "$CYCLE_PROMPT" \
-    | tee "$cycle_log"
+    agent pi --tools +grep,+find,+ls --no-session --mode json --print "$CYCLE_PROMPT" \
+    | python3 -u -c '
+import json, sys, datetime
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    ts = datetime.datetime.now().strftime("%H:%M:%S")
+    try:
+        ev = json.loads(line)
+    except Exception:
+        print(f"[{ts}] {line}", flush=True)
+        continue
+    t = ev.get("type", "")
+    if t == "tool_execution_start":
+        name = ev.get("toolName", "?")
+        args = str(ev.get("args", ""))[:140].replace("\n", " ")
+        print(f"[{ts}] -> {name} {args}", flush=True)
+    elif t == "tool_execution_end":
+        name = ev.get("toolName", "?")
+        err = "ERR" if ev.get("isError") else "ok"
+        res = str(ev.get("result", ""))[:180].replace("\n", " ")
+        print(f"[{ts}] <- {name} ({err}): {res}", flush=True)
+    elif t == "message_end":
+        msg = ev.get("message") or {}
+        if msg.get("role") == "assistant":
+            for c in (msg.get("content") or []):
+                if isinstance(c, dict) and c.get("type") == "text" and c.get("text", "").strip():
+                    print(f"[{ts}] [assistant]\n{c[\"text\"].strip()}", flush=True)
+    elif t in ("agent_end", "turn_end", "error"):
+        if ev.get("error"):
+            print(f"[{ts}] [error] {ev.get(\"error\")}", flush=True)
+' | tee "$cycle_log"
   rc="${PIPESTATUS[0]}"
   set -e
 
