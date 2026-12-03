@@ -22,47 +22,64 @@ A small-context, guardrail-first workflow harness for running **Pi** (`pi-coding
 - `pi-agent/AGENTS.md` — Global Pi guardrails & tool preferences.
 - `pi-agent/agents/` — `@mjakl/pi-subagent` personas (`builder`, `reviewer`, `auditor`, `explore`), each with scoped tool allowlists, thinking levels, and inactivity watchdogs.
 - `pi-agent/prompts/` — Slash commands (`/run-cycle`, `/work-bead`, `/review-bead`, `/plan-beads`, `/hitl`, `/audit-loop`).
-- `config/` — Reference configs for Docker Model Runner (`models.example.json`), Pi extensions (`settings.example.json`), and Lua LSP (`.pi-lsp.lua.json`).
-- `install.sh` — Installs (copies or symlinks with `--link`) `pi-agent/` into `~/.pi/agent/`.
+- `config/` — Reference configs for Docker Model Runner (`models.example.json`, `models.container.json`), Pi extensions (`settings.example.json`), and Lua LSP (`.pi-lsp.lua.json`).
+- `setup.sh` — Guided fresh-install script for host prerequisites, Forgejo, Beads Dolt DB, and the ephemeral agent image.
+- `install.sh` — Installs (copies or symlinks with `--link`) `pi-agent/` into `~/.pi/agent/` for host-side Pi usage.
 
-## Quickstart
-1. **Install Pi extensions:**
+## Fresh Install Walkthrough (Infrastructure)
+
+The quickest way to bootstrap a new machine is `./setup.sh` (or `--non-interactive`). Below is what it sets up step by step:
+
+### 1. Host prerequisites
+- **Required:**
+  - [Docker Engine / Docker Desktop](https://docs.docker.com/get-docker/) with **Docker Compose v2** (`docker compose`)
+  - `git`
+- **LLM backend (bring your own):**
+  - Local via **Docker Model Runner** (`docker model`), Ollama, llama.cpp, vLLM, or any OpenAI/Anthropic-compatible API endpoint.
+  - Point `config/models.container.json` at your endpoint (`http://host.docker.internal:12434/engines/llama.cpp/v1` is pre-filled for Docker Model Runner on the host).
+- **Optional host CLIs** *(already baked into the agent container, only needed if you want to inspect from the host)*:
+  - `bd` (Beads CLI), `bt` (Beads TUI), `pi` (`@earendil-works/pi-coding-agent`).
+
+### 2. Run the bootstrap script
+```bash
+git clone <this-repo> pi-beads-harness
+cd pi-beads-harness
+./setup.sh
+```
+`setup.sh` will:
+1. Verify `docker`, `docker compose`, and `git` are installed.
+2. Create `.env` from `.env.example` (default host ports on `127.0.0.1`: Forgejo `3030`, SSH `2223`, Dolt `3308`).
+3. Start the persistent services (`forgejo` + `beads-db`) via `docker compose up -d`.
+4. Pause while you finish Forgejo's one-time web setup at `http://127.0.0.1:3030`:
+   - Create your admin account (and optionally a `pi-builder` account).
+   - Generate an access token (`Settings → Applications → Generate Token`) and put `GIT_USER` / `GIT_TOKEN` in `.env`.
+   - Push your repo(s) and enable branch protection on `base` so `builder` can only push `bead/*` branches.
+5. Build the ephemeral Pi coding container (`docker compose --profile agent build`).
+
+### 3. Launch an ephemeral agent session
+```bash
+docker compose run --rm agent
+```
+Inside Pi: `/plan-beads <goal>` → `/run-cycle` → `/hitl <id> pass|fail` → `/audit-loop`.
+
+> **Note on agent & model tuning:** Selecting a model, sizing `contextWindow` / `maxTokens`, choosing `thinking` levels per persona (`pi-agent/agents/*.md`), and tuning sampling flags (e.g., `--repeat-penalty`) depend heavily on your hardware and model family—tuning the agent is intentionally left as an exercise for the user. Use `/audit-loop` after a few runs to inspect token usage, tool errors, and thinking loops.
+
+## Host-Only Install (Without Containers)
+If you prefer running Pi directly on your host instead of inside the Docker container:
+1. Install Pi extensions:
    ```bash
    pi install npm:@mjakl/pi-subagent
    pi install npm:pi-lsp-extension
    pi install npm:pi-ast-grep
    ```
-2. **Install harness files into `~/.pi/agent/`:**
+2. Install harness files into `~/.pi/agent/`:
    ```bash
    ./install.sh          # copy files
    # or:
    ./install.sh --link   # symlink directly to this repo
    ```
-3. **Configure Docker Model Runner (Gemma 4 26B-A4B example):**
-   ```bash
-   docker model configure --context-size 65536 --keep-alive 30m \
-     huggingface.co/google/gemma-4-26b-a4b-it-qat-q4_0-gguf -- \
-     --n-gpu-layers 99 --flash-attn on --parallel 1 \
-     --batch-size 1024 --ubatch-size 1024 --threads 8 \
-     --repeat-penalty 1.05 --repeat-last-n 128
-   ```
-4. **Initialize `bd` in your workspace & run Pi:**
+3. Initialize `bd` in your workspace and launch Pi:
    ```bash
    bd init --prefix <prefix> --skip-agents --skip-hooks --non-interactive
    pi --tools +grep,+find,+ls
-   ```
-   Inside Pi: `/plan-beads <goal>` → `/run-cycle` → `/hitl <id> pass|fail` → `/audit-loop`.
-
-## Containerized Setup (Forgejo + Dolt + Ephemeral Pi Agent)
-Run a self-contained stack with zero host-repo bind mounts:
-1. Copy `.env.example` → `.env` and adjust ports/credentials if needed (defaults: Forgejo `127.0.0.1:3030`, SSH `2223`, Dolt `3308`).
-2. Start Forgejo (with Forgejo Actions enabled) and the shared Beads Dolt SQL server:
-   ```bash
-   docker compose up -d
-   ```
-3. Open `http://127.0.0.1:3030`, create your admin account, push your repos (with `base` protected so `builder` can only push `bead/*`), and generate an access token for `.env` (`GIT_USER` / `GIT_TOKEN`).
-4. Build and launch an ephemeral coding container (mounts `pi-agent/` read-only, reaches host Docker Model Runner via `host.docker.internal:12434`, and wipes `/work` on exit):
-   ```bash
-   docker compose --profile agent build
-   docker compose run --rm agent
    ```
