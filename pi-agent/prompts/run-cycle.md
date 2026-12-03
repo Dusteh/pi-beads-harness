@@ -2,7 +2,7 @@
 description: "Run one sequential cycle: pre-flight checks, surface HITL, re-review unblocked needs-review, or build -> review one ready bead"
 argument-hint: "[bead-id]"
 ---
-Coordinate **one** sequential cycle using your subagents. Run subagents **one at a time** (never in parallel—the local GPU runs `--parallel 1`). **Do not `read` project source or test files in this coordinator session**—leave file inspection to `builder` and `reviewer`. **Never pass a `session` parameter when calling `builder` or `reviewer`** (omitting `session` guarantees a strictly fresh, ephemeral context every call).
+Coordinate **one** sequential cycle using your subagents. Run subagents **one at a time** (never in parallel—the local GPU runs `--parallel 1`). **Do not `read` project source or test files in this coordinator session**—leave file inspection to `builder` and `reviewer`. **Never pass a `session` parameter when calling `builder` or `reviewer`** (omitting `session` guarantees a strictly fresh, ephemeral context every call). **Never retry a failed or errored `subagent` call in the same cycle**—if `builder` or `reviewer` fails or returns empty/error, stop immediately and output `BLOCKED: <agent> failed on <id>` so the outer loop handles recovery in a fresh container.
 
 0. **Pre-flight state & HITL check (MANDATORY):**
    - Run `bd list --label needs-hitl` and `bd list --label in-progress`.

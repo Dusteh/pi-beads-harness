@@ -13,6 +13,12 @@ if [[ -z "${IDLE_TIMEOUT:-}" && -f "$SCRIPT_DIR/.env" ]]; then
 fi
 IDLE_TIMEOUT="${IDLE_TIMEOUT:-900}"
 
+if [[ -z "${MAX_CYCLE_SECONDS:-}" && -f "$SCRIPT_DIR/.env" ]]; then
+  env_cycle_timeout="$(grep -E '^[[:space:]]*MAX_CYCLE_SECONDS=' "$SCRIPT_DIR/.env" | tail -n 1 | cut -d= -f2- | tr -d '[:space:]"'\''' || true)"
+  [[ -n "$env_cycle_timeout" ]] && MAX_CYCLE_SECONDS="$env_cycle_timeout"
+fi
+MAX_CYCLE_SECONDS="${MAX_CYCLE_SECONDS:-1800}"
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --db)
@@ -31,10 +37,14 @@ while [[ $# -gt 0 ]]; do
       IDLE_TIMEOUT="$2"
       shift 2
       ;;
+    --cycle-timeout)
+      MAX_CYCLE_SECONDS="$2"
+      shift 2
+      ;;
     -h|--help)
-      echo "Usage: $0 [--db <beads-db>] [--prefix <prefix>] [--max <cycles=10>] [--idle-timeout <sec=900>]"
+      echo "Usage: $0 [--db <beads-db>] [--prefix <prefix>] [--max <cycles=10>] [--idle-timeout <sec=900>] [--cycle-timeout <sec=1800>]"
       echo "Runs one fresh ephemeral Pi agent container per cycle (headless, 0% carry-over context) until the bd queue drains."
-      echo "IDLE_TIMEOUT can also be set in .env or the environment (CLI --idle-timeout takes precedence)."
+      echo "IDLE_TIMEOUT and MAX_CYCLE_SECONDS can also be set in .env or the environment (CLI flags take precedence)."
       exit 0
       ;;
     *)
@@ -113,9 +123,9 @@ run_watched_pi() {
   rm -f "$timeout_flag"
   : > "$log_file"
 
-  # Background idle watchdog: kills container if log_file receives no output for IDLE_TIMEOUT seconds
+  # Background watchdog: kills container if idle >= IDLE_TIMEOUT or total elapsed >= MAX_CYCLE_SECONDS
   (
-    local start_ts now last_mod idle
+    local start_ts now last_mod idle elapsed
     start_ts="$(date +%s)"
     while true; do
       sleep 15
@@ -126,9 +136,17 @@ run_watched_pi() {
         last_mod="$start_ts"
       fi
       idle=$((now - last_mod))
+      elapsed=$((now - start_ts))
       if [[ "$idle" -ge "$IDLE_TIMEOUT" ]]; then
-        echo "[WATCHDOG] No output for ${idle}s (limit ${IDLE_TIMEOUT}s) — stopping ${container_name}..." >&2
-        touch "$timeout_flag"
+        echo "[WATCHDOG] No output for ${idle}s (idle limit ${IDLE_TIMEOUT}s) — stopping ${container_name}..." >&2
+        echo "idle (${idle}s >= ${IDLE_TIMEOUT}s)" > "$timeout_flag"
+        docker stop -t 5 "$container_name" >/dev/null 2>&1 || true
+        docker rm -f "$container_name" >/dev/null 2>&1 || true
+        exit 0
+      fi
+      if [[ "$elapsed" -ge "$MAX_CYCLE_SECONDS" ]]; then
+        echo "[WATCHDOG] Total cycle runtime ${elapsed}s reached wall-clock cap (${MAX_CYCLE_SECONDS}s) — stopping ${container_name}..." >&2
+        echo "wall-clock (${elapsed}s >= ${MAX_CYCLE_SECONDS}s)" > "$timeout_flag"
         docker stop -t 5 "$container_name" >/dev/null 2>&1 || true
         docker rm -f "$container_name" >/dev/null 2>&1 || true
         exit 0
@@ -252,7 +270,7 @@ for raw in sys.stdin:
   return 0
 }
 
-echo "=== pi-beads-harness: Headless Loop (db=${BEADS_DB_ARG}, max=${MAX_CYCLES}, idle-timeout=${IDLE_TIMEOUT}s) ==="
+echo "=== pi-beads-harness: Headless Loop (db=${BEADS_DB_ARG}, max=${MAX_CYCLES}, idle-timeout=${IDLE_TIMEOUT}s, cycle-timeout=${MAX_CYCLE_SECONDS}s) ==="
 
 last_sig=""
 same_sig_count=0
@@ -404,6 +422,7 @@ for key in ("bugs", "revs", "tasks"):
   rc="$LAST_PI_RC"
 
   if [[ -f "$timeout_flag" ]]; then
+    timeout_reason="$(cat "$timeout_flag" 2>/dev/null || echo "timeout")"
     rm -f "$cycle_log" "$timeout_flag"
     # Find the hung in-progress bead and hand off to planner (1st hang) or HITL (2nd hang)
     hung_raw="$(run_bd_check "bd list --label in-progress --json 2>/dev/null || echo '[]'")"
@@ -417,15 +436,24 @@ print(items[0]["id"] if items else "")
     if [[ -n "$hung_id" ]]; then
       labels_out="$(run_bd_check "bd label list ${hung_id} 2>/dev/null || true")"
       if grep -q "decomposed-once" <<< "$labels_out"; then
-        echo "[WATCHDOG] ${hung_id} already decomposed once — escalating to needs-hitl."
-        run_bd_check "bd label remove ${hung_id} in-progress && bd label add ${hung_id} needs-hitl && bd comment ${hung_id} 'TIMEOUT (2nd strike): no output for ${IDLE_TIMEOUT}s after decomposition; escalating to human (needs-hitl).'"
+        echo "[WATCHDOG] ${hung_id} already decomposed once (${timeout_reason}) — escalating to needs-hitl."
+        run_bd_check "bd label remove ${hung_id} in-progress && bd label add ${hung_id} needs-hitl && bd comment ${hung_id} 'TIMEOUT (2nd strike, ${timeout_reason}): exceeded limit after decomposition; escalating to human (needs-hitl).'"
       else
-        echo "[WATCHDOG] First hang on ${hung_id} — handing off to planner (needs-decompose)."
-        run_bd_check "bd label remove ${hung_id} in-progress && bd label add ${hung_id} needs-decompose && bd comment ${hung_id} 'TIMEOUT: no output for ${IDLE_TIMEOUT}s; handing off to planner to split into smaller atomic beads.'"
+        echo "[WATCHDOG] First hang on ${hung_id} (${timeout_reason}) — handing off to planner (needs-decompose)."
+        run_bd_check "bd label remove ${hung_id} in-progress && bd label add ${hung_id} needs-decompose && bd comment ${hung_id} 'TIMEOUT (${timeout_reason}): handing off to planner to split into smaller atomic beads.'"
       fi
       continue
+    elif [[ -n "$next_bead_id" ]]; then
+      next_labels="$(run_bd_check "bd label list ${next_bead_id} 2>/dev/null || true")"
+      if grep -q "needs-review" <<< "$next_labels"; then
+        echo "[WATCHDOG] Review of ${next_bead_id} timed out (${timeout_reason}) — escalating to needs-hitl."
+        run_bd_check "bd label remove ${next_bead_id} needs-review && bd label add ${next_bead_id} needs-hitl && bd comment ${next_bead_id} 'TIMEOUT (${timeout_reason}): reviewer exceeded cycle limit; escalating to human (needs-hitl).'"
+        continue
+      fi
+      echo "[STOP] Cycle ${cycle} timed out (${timeout_reason}) on ${next_bead_id} with no in-progress/needs-review state." >&2
+      exit 5
     else
-      echo "[STOP] Cycle ${cycle} timed out with no in-progress bead claimed." >&2
+      echo "[STOP] Cycle ${cycle} timed out (${timeout_reason}) with no in-progress bead claimed." >&2
       exit 5
     fi
   fi

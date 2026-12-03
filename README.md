@@ -21,9 +21,9 @@ A small-context, guardrail-first workflow harness for running **Pi** (`pi-coding
   - `builder` commits and pushes verified changes (strict exit code `0`) before swapping `in-progress` → `needs-review`; `reviewer` runs `Verify` first (fail-fast), reviews `git diff <parent>...HEAD`, and only merges + deletes `bead/<id>` on `PASS` (or `/hitl pass`).
 - **Bug-first priority & single-defect P0 filing:** Open P0 `bug` beads are always built before re-reviewing parent tasks. On review failure, each distinct defect becomes its own P0 `bug` bead under the parent epic blocking the failed bead.
 - **Idle watchdog & automatic planner decomposition (`run-loop.sh`):**
-  - Monitors live output; if a cycle produces no new tool activity for `--idle-timeout` seconds (or `IDLE_TIMEOUT` in `.env`, default `900s` = 15 min), stops the container cleanly.
-  - **1st hang:** Swaps `in-progress` → `needs-decompose` and hands the ticket to `planner` (`/decompose-bead`, pure `bd` text operation, no repo clone) to split into 2–3 smaller 1-file tasks tagged `decomposed-once`.
-  - **2nd hang:** Escalates to `needs-hitl` for human intervention.
+  - Monitors live output; stops the container cleanly if a cycle has no new tool activity for `--idle-timeout` / `IDLE_TIMEOUT` (default `900s` = 15 min) **or** exceeds the hard wall-clock cap `--cycle-timeout` / `MAX_CYCLE_SECONDS` (default `1800s` = 30 min).
+  - **1st hang (build):** Swaps `in-progress` → `needs-decompose` and hands the ticket to `planner` (`/decompose-bead`, pure `bd` text operation, no repo clone) to split into 2–3 smaller 1-file tasks tagged `decomposed-once`.
+  - **2nd hang (build) or review timeout:** Escalates to `needs-hitl` for human intervention.
 - **Defense-in-depth:** `pi-agent/` rules and personas are mounted **read-only (`:ro`)** into containers; `reviewer` has no `edit`/`write` tools and refuses any bead missing `needs-review`; `base` branch protection in Forgejo prevents `builder` from ever pushing directly to `base`.
 
 ## Workflow
@@ -136,7 +136,7 @@ Enable branch protection on `base` in Forgejo so `builder` can only push `bead/*
 ./run-agent.sh --db gm --prefix gm
 
 # Headless autonomous drain (1 fresh ephemeral container per cycle, 0% context carry-over):
-./run-loop.sh --db gm --prefix gm --max 10 --idle-timeout 900
+./run-loop.sh --db gm --prefix gm --max 10 --idle-timeout 900 --cycle-timeout 1800
 
 # Watch live progress from another terminal/tmux pane:
 tail -f logs/run-loop-latest.log

@@ -23,6 +23,7 @@ You are the **reviewer** specialist. Independently review **one** bead on its wo
 3. **Code review (only after `Verify` exits `0`):**
    - Run `git -C <repo> diff --stat <parent-branch>...HEAD` and `git -C <repo> diff <parent-branch>...HEAD`.
    - `read` **only** the files/lines listed in `Target files` if more context is needed. Never read or lint files outside `Target files` (such as `tests/offline.lua`) just because they appear in `Verify`.
+   - **Strict lookup budget (no codebase spelunking):** Limit external symbol checks outside the diff to at most **2 targeted `grep`/`read` calls total**. Never run repeated recursive `grep` loops hunting for definitions across the repo. If an external runtime integration cannot be confirmed in 2 lookups, decide `PASS`, `FAIL`, or `HITL` from `Verify` + the diff (and include the runtime check as a `HITL` manual test step).
    - Check every `Goal` bullet, `Out of scope`, Lua 5.1 compatibility, `return SF`, `pcall` around callbacks, nil guards, and PZ API accuracy.
 4. **Record findings on `<id>` & decide outcome (pick exactly one):**
    - **FAIL:** For each distinct defect, file a separate atomic P0 `bug` bead under the **epic** (NEVER `--parent <task-id>` and NEVER label the new bug `needs-review`), and wire it as a blocker of `<id>`:
