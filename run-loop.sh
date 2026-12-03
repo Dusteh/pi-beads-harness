@@ -326,7 +326,7 @@ print(items[0]["id"] if items else "")
     DECOMPOSE_PROMPT="$(load_prompt "$SCRIPT_DIR/pi-agent/prompts/decompose-bead.md" "$decomp_id")"
     decomp_log="$(mktemp)"
     decomp_timeout="$(mktemp -u)"
-    run_watched_pi "pi-loop-$$-decomp-${cycle}" "read,grep,find,ls,bash" "$DECOMPOSE_PROMPT" "$decomp_log" "$decomp_timeout" "$decomp_id"
+    run_watched_pi "pi-loop-$$-decomp-${cycle}" "bash" "$DECOMPOSE_PROMPT" "$decomp_log" "$decomp_timeout" ""
     drc="$LAST_PI_RC"
     if [[ -f "$decomp_timeout" ]]; then
       echo "[STOP] Planner timed out decomposing ${decomp_id}; escalating to needs-hitl." >&2
