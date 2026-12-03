@@ -156,12 +156,40 @@ for raw in sys.stdin:
     elif t == "tool_execution_update":
         name = ev.get("toolName", "?")
         partial = ev.get("partialResult") or ev.get("result") or ""
+        msg_line = ""
         if isinstance(partial, dict):
-            content = partial.get("content") or []
-            if isinstance(content, list) and content:
-                partial = content[0].get("text", str(partial)) if isinstance(content[0], dict) else str(content[0])
-        snip = str(partial).strip().splitlines()
-        msg_line = snip[-1][:160] if snip else ""
+            details = partial.get("details") or {}
+            if isinstance(details, dict) and details.get("kind") == "pi-subagent":
+                results = details.get("results") or []
+                parts = []
+                for r in results:
+                    ag = r.get("agent", "?")
+                    u = r.get("usage") or {}
+                    turns = u.get("turns", 0)
+                    ctx_tok = u.get("contextTokens") or u.get("input") or 0
+                    last_tool = ""
+                    for m in reversed(r.get("messages") or []):
+                        if m.get("role") == "assistant":
+                            for c in reversed(m.get("content") or []):
+                                if isinstance(c, dict) and c.get("type") == "toolCall":
+                                    tn = c.get("name", "?")
+                                    ta = str(c.get("arguments", ""))[:80].replace("\n", " ")
+                                    last_tool = f"{tn} {ta}"
+                                    break
+                        if last_tool:
+                            break
+                    parts.append(f"{ag} t={turns} ctx={ctx_tok//1000}k {last_tool}".strip())
+                msg_line = " | ".join(parts)
+            if not msg_line:
+                content = partial.get("content") or []
+                if isinstance(content, list) and content:
+                    first = content[0]
+                    partial = first.get("text", str(partial)) if isinstance(first, dict) else str(first)
+                snip = str(partial).strip().splitlines()
+                msg_line = snip[-1][:160] if snip else ""
+        else:
+            snip = str(partial).strip().splitlines()
+            msg_line = snip[-1][:160] if snip else ""
         if msg_line and msg_line != last_update:
             last_update = msg_line
             print(f"[{ts}]    [{name}] {msg_line}", flush=True)
