@@ -43,6 +43,7 @@ IS_TTY=false
 [[ -t 0 ]] && IS_TTY=true
 ACTIVE_CONTAINER=""
 WATCHDOG_PID=""
+LAST_PI_RC=0
 
 cleanup_all() {
   if [[ -n "${WATCHDOG_PID:-}" ]]; then
@@ -119,8 +120,9 @@ run_watched_pi() {
       fi
       idle=$((now - last_mod))
       if [[ "$idle" -ge "$IDLE_TIMEOUT" ]]; then
-        echo "[WATCHDOG] No output for ${idle}s (limit ${IDLE_TIMEOUT}s) — terminating ${container_name}..." >&2
+        echo "[WATCHDOG] No output for ${idle}s (limit ${IDLE_TIMEOUT}s) — stopping ${container_name}..." >&2
         touch "$timeout_flag"
+        docker stop -t 5 "$container_name" >/dev/null 2>&1 || true
         docker rm -f "$container_name" >/dev/null 2>&1 || true
         exit 0
       fi
@@ -224,7 +226,8 @@ for raw in sys.stdin:
     WATCHDOG_PID=""
   fi
   ACTIVE_CONTAINER=""
-  return "$rc"
+  LAST_PI_RC="$rc"
+  return 0
 }
 
 echo "=== pi-beads-harness: Headless Loop (db=${BEADS_DB_ARG}, max=${MAX_CYCLES}, idle-timeout=${IDLE_TIMEOUT}s) ==="
@@ -307,10 +310,8 @@ print(items[0]["id"] if items else "")
     DECOMPOSE_PROMPT="$(load_prompt "$SCRIPT_DIR/pi-agent/prompts/decompose-bead.md" "$decomp_id")"
     decomp_log="$(mktemp)"
     decomp_timeout="$(mktemp -u)"
-    set +e
     run_watched_pi "pi-loop-$$-decomp-${cycle}" "read,grep,find,ls,bash" "$DECOMPOSE_PROMPT" "$decomp_log" "$decomp_timeout"
-    drc=$?
-    set -e
+    drc="$LAST_PI_RC"
     if [[ -f "$decomp_timeout" ]]; then
       echo "[STOP] Planner timed out decomposing ${decomp_id}; escalating to needs-hitl." >&2
       run_bd_check "bd label remove ${decomp_id} needs-decompose && bd label add ${decomp_id} needs-hitl && bd comment ${decomp_id} 'TIMEOUT: planner timed out decomposing this bead; needs human breakdown.'"
@@ -364,10 +365,8 @@ PY
   echo ">>> [Cycle ${cycle}/${MAX_CYCLES}] Launching fresh ephemeral agent container..."
   cycle_log="$(mktemp)"
   timeout_flag="$(mktemp -u)"
-  set +e
   run_watched_pi "pi-loop-$$-c${cycle}" "+grep,+find,+ls" "$CYCLE_PROMPT" "$cycle_log" "$timeout_flag"
-  rc=$?
-  set -e
+  rc="$LAST_PI_RC"
 
   if [[ -f "$timeout_flag" ]]; then
     rm -f "$cycle_log" "$timeout_flag"
