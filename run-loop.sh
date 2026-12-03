@@ -34,6 +34,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 cd "$SCRIPT_DIR"
+IS_TTY=false
+[[ -t 0 ]] && IS_TTY=true
 mkdir -p "$SCRIPT_DIR/logs"
 RUN_LOG="$SCRIPT_DIR/logs/run-loop-$(date +%Y%m%d-%H%M%S).log"
 ln -sfn "$(basename "$RUN_LOG")" "$SCRIPT_DIR/logs/run-loop-latest.log"
@@ -89,7 +91,7 @@ for x in items:
     while IFS=$'\t' read -r oid otitle; do
       [[ -z "$oid" ]] && continue
       echo "  - ${oid}: ${otitle}"
-      if [[ -t 0 ]]; then
+      if [[ "$IS_TTY" == "true" ]]; then
         echo "    [r] Reset to ready (remove 'in-progress' so builder retries fresh)"
         echo "    [v] Mark ready for review (swap 'in-progress' -> 'needs-review')"
         echo "    [q] Quit and handle manually"
