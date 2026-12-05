@@ -5,7 +5,7 @@ usage() {
   cat <<'EOF'
 Usage:
   bead-build start <bead-id>
-  bead-build submit <bead-id> <repo-dir> <parent-branch> "<summary>" [--tests "<tests & pass/fail criteria>"] [-- <file1> <file2> ...]
+  bead-build submit <bead-id> <repo-dir> <parent-branch> "<summary>" [--tests "<tests & pass/fail criteria>"] [--expected <fixture> --actual-cmd "<cmd>"] [-- <file1> <file2> ...]
 EOF
 }
 
@@ -240,9 +240,27 @@ case "$action" in
     shift 4
 
     tests_note=""
+    hitl_expected=""
+    hitl_cmd=""
     files=()
     while [[ $# -gt 0 ]]; do
       case "$1" in
+        --expected)
+          if [[ $# -lt 2 ]]; then
+            echo "ERROR: --expected requires an argument" >&2
+            exit 2
+          fi
+          hitl_expected="$2"
+          shift 2
+          ;;
+        --actual-cmd)
+          if [[ $# -lt 2 ]]; then
+            echo "ERROR: --actual-cmd requires an argument" >&2
+            exit 2
+          fi
+          hitl_cmd="$2"
+          shift 2
+          ;;
         --tests)
           if [[ $# -lt 2 ]]; then
             echo "ERROR: --tests requires an argument" >&2
@@ -270,6 +288,26 @@ case "$action" in
       exit 1
     fi
 
+    hitl_required=0
+    if bd label list "$id" 2>/dev/null | grep -qw "hitl-required"; then
+      hitl_required=1
+      if [[ -z "$hitl_expected" || -z "$hitl_cmd" ]]; then
+        echo "ERROR: $id is labeled hitl-required: bead-build submit requires --expected <fixture> and --actual-cmd \"<cmd>\"" >&2
+        exit 2
+      fi
+      if command -v hitl-output-check >/dev/null 2>&1; then
+        checker=(hitl-output-check)
+      else
+        checker=(python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/hitl_output_check.py")
+      fi
+      rc=0
+      "${checker[@]}" --expected "$hitl_expected" --actual-cmd "$hitl_cmd" --cwd "$repo" || rc=$?
+      if [[ $rc -ne 0 ]]; then
+        echo "ERROR: HITL output check failed (exit $rc); not committing or changing labels." >&2
+        exit "$rc"
+      fi
+    fi
+
     if [[ ${#files[@]} -gt 0 ]]; then
       git -C "$repo" add "${files[@]}"
     else
@@ -294,6 +332,12 @@ Summary: $summary"
     if [[ -n "$tests_note" ]]; then
       comment_body="${comment_body}
 Tests & Criteria: $tests_note"
+    fi
+
+    if [[ $hitl_required -eq 1 ]]; then
+      comment_body="${comment_body}
+HITL-EXPECTED: ${hitl_expected}
+HITL-ACTUAL-CMD: ${hitl_cmd}"
     fi
 
     bd comment "$id" "$comment_body"
