@@ -89,7 +89,6 @@ def query(args):
     s = r.stdout
     i = s.find("[")
     return json.loads(s[i:]) if i != -1 else []
-fallback_repo = ""
 for args in (["list", "--status", "open"], ["list", "--all"]):
     repos = []
     for item in query(args):
@@ -102,12 +101,10 @@ for args in (["list", "--status", "open"], ["list", "--all"]):
     non_harness = [r for r in repos if r != harness_repo]
     if non_harness:
         print(non_harness[0])
-        fallback_repo = ""
         break
-    if not fallback_repo and repos:
-        fallback_repo = repos[0]
-if fallback_repo:
-    print(fallback_repo)
+    if repos:
+        print(repos[0])
+        break
 PY
   )"
   repo_source="bd database ${BEADS_DB:-gm}"
