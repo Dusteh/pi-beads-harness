@@ -5,8 +5,10 @@ usage() {
   cat <<'EOF'
 Usage:
   bead-quality <repo-dir> [base-ref]
+  bead-quality --all <repo-dir>
 
-Runs deterministic code-quality checks over files touched in <base-ref>...HEAD:
+Runs deterministic code-quality checks over files touched in <base-ref>...HEAD
+(or, with --all, over every file from git ls-files; no base ref needed):
   1. File size cap       (QUALITY_MAX_FILE_LINES, default 500)
   2. Lizard complexity   (QUALITY_MAX_CCN=15, QUALITY_MAX_FUNC_LEN=80, QUALITY_MAX_PARAMS=6)
   3. jscpd duplication   (QUALITY_MAX_DUP_PCT=5)
@@ -19,6 +21,16 @@ EOF
 if [[ $# -lt 1 || "$1" == "-h" || "$1" == "--help" ]]; then
   usage
   exit 0
+fi
+
+all_mode=0
+if [[ "$1" == "--all" ]]; then
+  all_mode=1
+  shift
+  if [[ $# -lt 1 ]]; then
+    usage >&2
+    exit 2
+  fi
 fi
 
 repo_dir="$1"
@@ -35,7 +47,7 @@ MAX_FUNC_LEN="${QUALITY_MAX_FUNC_LEN:-80}"
 MAX_PARAMS="${QUALITY_MAX_PARAMS:-6}"
 MAX_DUP_PCT="${QUALITY_MAX_DUP_PCT:-5}"
 
-if [[ -z "$base_ref" ]]; then
+if [[ "$all_mode" -eq 0 && -z "$base_ref" ]]; then
   ref="$(git -C "$repo_dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
   if [[ -n "$ref" ]]; then
     base_ref="$ref"
@@ -49,14 +61,23 @@ if [[ -z "$base_ref" ]]; then
   fi
 fi
 
-if [[ -z "$base_ref" ]]; then
+if [[ "$all_mode" -eq 0 && -z "$base_ref" ]]; then
   echo "ERROR: could not determine base ref for '$repo_dir' (pass <base-ref> explicitly)." >&2
   exit 2
 fi
 
-if ! diff_out="$(git -C "$repo_dir" diff --name-only "${base_ref}...HEAD")"; then
-  echo "ERROR: git diff failed for ${base_ref}...HEAD" >&2
-  exit 2
+if [[ "$all_mode" -eq 1 ]]; then
+  if ! diff_out="$(git -C "$repo_dir" ls-files)"; then
+    echo "ERROR: git ls-files failed" >&2
+    exit 2
+  fi
+  mode_desc="mode=all"
+else
+  if ! diff_out="$(git -C "$repo_dir" diff --name-only "${base_ref}...HEAD")"; then
+    echo "ERROR: git diff failed for ${base_ref}...HEAD" >&2
+    exit 2
+  fi
+  mode_desc="base=${base_ref}"
 fi
 
 touched_files=()
@@ -79,7 +100,7 @@ while IFS= read -r rel; do
   esac
 done <<< "$diff_out"
 
-echo "=== [bead-quality] repo=${repo_dir} base=${base_ref} touched=${#touched_files[@]} file(s) ==="
+echo "=== [bead-quality] repo=${repo_dir} ${mode_desc} touched=${#touched_files[@]} file(s) ==="
 if [[ ${#touched_files[@]} -eq 0 ]]; then
   echo "No touched source files to check. PASS."
   exit 0

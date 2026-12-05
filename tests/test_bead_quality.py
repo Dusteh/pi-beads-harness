@@ -43,5 +43,43 @@ class BeadQualityDiffTest(unittest.TestCase):
         self.assertIn("PASS", r.stdout)
 
 
+class BeadQualityAllModeTest(unittest.TestCase):
+    def make_repo(self, big):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = tmp.name
+        git(repo, "init", "-q")
+        git(repo, "config", "user.email", "t@example.com")
+        git(repo, "config", "user.name", "t")
+        with open(os.path.join(repo, "big.txt"), "w") as fh:
+            fh.write("x\n" * (600 if big else 3))
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", "init")
+        return repo
+
+    def run_args(self, *args):
+        return subprocess.run(
+            ["bash", SCRIPT, *args], capture_output=True, text=True
+        )
+
+    def test_all_flags_oversized_root_file(self):
+        repo = self.make_repo(True)
+        r = self.run_args("--all", repo)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("mode=all", r.stdout)
+        self.assertIn("FAIL", r.stdout)
+
+    def test_diff_mode_does_not_flag_root_file(self):
+        repo = self.make_repo(True)
+        r = self.run_args(repo, "HEAD")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_all_clean_repo_passes(self):
+        repo = self.make_repo(False)
+        r = self.run_args("--all", repo)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("mode=all", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
