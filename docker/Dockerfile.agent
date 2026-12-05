@@ -19,6 +19,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     shellcheck \
     tree \
     unzip \
+    wl-clipboard \
+    xclip \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
 
@@ -41,7 +43,8 @@ RUN luals_arch="$( [ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "x64" )" 
     && chmod +x /usr/local/bin/lua-language-server
 
 # Create non-root agent user and workspace (under /home/agent so bd can write work.gate.lock)
-RUN useradd -m -s /bin/bash agent \
+# Add to group 'node' (GID 1000) so interactive run-agent.sh can connect to host GID-1000 Wayland clipboard sockets.
+RUN useradd -m -s /bin/bash -G node agent \
     && mkdir -p /home/agent/work /home/agent/.pi/agent/sessions /home/agent/.local/share/mise /home/agent/.cache/mise \
     && printf '\nexport PATH="/home/agent/.local/share/mise/shims:${PATH}"\n' >> /home/agent/.profile \
     && printf '\nexport PATH="/home/agent/.local/share/mise/shims:${PATH}"\n' >> /home/agent/.bashrc \
@@ -56,13 +59,14 @@ COPY tools/forgejo_sync.py /usr/local/bin/forgejo-sync
 COPY tools/bead_review.sh /usr/local/bin/bead-review
 COPY tools/bead_build.sh /usr/local/bin/bead-build
 COPY tools/bead_verify.sh /usr/local/bin/bead-verify
-RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/forgejo-sync /usr/local/bin/bead-review /usr/local/bin/bead-build /usr/local/bin/bead-verify
+COPY tools/bead_hitl.sh /usr/local/bin/bead-hitl
+RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/forgejo-sync /usr/local/bin/bead-review /usr/local/bin/bead-build /usr/local/bin/bead-verify /usr/local/bin/bead-hitl
 
 USER agent
 WORKDIR /home/agent/work
 
 # Verify all required CLIs work as the non-root agent user (fail build if any missing)
-RUN for cmd in pi bd mise bead-review bead-build bead-verify forgejo-sync lua-language-server lua5.1 luacheck ast-grep rg fd jq shellcheck git; do \
+RUN for cmd in pi bd mise bead-review bead-build bead-verify bead-hitl forgejo-sync lua-language-server lua5.1 luacheck ast-grep rg fd jq shellcheck git; do \
       command -v "$cmd" >/dev/null || { echo "MISSING: $cmd" >&2; exit 1; }; \
     done \
     && bd --version && mise --version && lua-language-server --version

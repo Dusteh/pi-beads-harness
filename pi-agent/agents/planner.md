@@ -19,15 +19,17 @@ Follow this 4-stage planning loop strictly:
    - Check the target repo's `AGENTS.md` and `mise.toml` (if present) and verify the exact `Verify` command works (e.g. project test suite + linter).
 3. **Draft proposal & pause for human approval (NO `bd create` yet):**
    - Propose 1 **Epic** + small, atomic child **tasks** (each touching 1–2 files, sized for one small-context `builder` session).
-   - **File-size & modular-test rule:** Keep new source and test files under ~400–500 lines. Prefer one focused test file per feature/module (`tests/test_<module>.*`) over appending to a >500-line monolithic test file; if a bead must touch an existing >500-line file, include exact line/function hints or schedule a dedicated split bead first.
+   - **TDD & file-size rule:** Every code or bug-fix bead MUST include its own unit test in `Target files` and `Goal` (do **not** defer tests to a separate "add tests later" bead). Keep each bead to **1 source file + 1 small test file** (`tests/test_<module>.*`, under ~400–500 lines); if a bead must touch an existing >500-line file, include exact line/function hints or schedule a dedicated split bead first.
    - Every child bead MUST specify:
      - `Repo:` `<Forgejo owner/repo slug (e.g. admin_llm/style_framework), full git URL, or local repo dir>`
      - `Target files:` `<exact paths + line/function hints>`
      - `Goal:` `<1-3 crisp bullets>`
      - `Out of scope:` `<explicit boundaries>`
-     - `Verify:` `<exact command that exits 0 — MUST include the repo's full test suite plus linter on Target files, never linter-only>`
-     - `Manual test (HITL):` `<none, or exact manual steps>`
+     - `Verify:` `<exact command that exits 0 — MUST include the repo's full test suite plus linter on Target files, never linter-only; for cached runners like Gradle include --rerun-tasks or cleanTest>`
+     - `Manual test (HITL):` `<none, or exact, accurate step-by-step instructions (commands, inputs, PASS/FAIL criteria) — NEVER ask the human to create sample files/spreadsheets/test data by hand; if inputs or setup are needed, include generating/committing the ready-to-use test fixture(s) or a 1-command testing utility in Target files & Goal so reviewer can attach them to the Forgejo issue>`
    - Show the dependency order and **stop to ask the user** to approve, split, cut, or reorder before creating any beads.
 4. **Commit to `bd` (only after user approves):**
+   - **Ticket ID pattern:** Follow `[prefix]-[bd ticket number].[i|b|c].[sub child number]` (`i` for issue/task, `b` for bug, `c` for chore — e.g. `cat-33.i.1`, `cat-33.b.1`, `cat-33.c.1`; parent epic needs no type suffix).
+   - **`bd` quirk (`--id` + `--parent`):** `bd create` rejects `--id` and `--parent` together—create each child with `--id <child-id>` first, then attach it via `bd update <child-id> --parent <epic-id>`.
    - Create the epic (`bd create --type epic ...`), create each child task (`bd create --type task --parent <epic> ...`), and wire blocking dependencies (`bd dep add <child> <blocker>`).
    - Print `bd graph <epic>` and `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl`, then stop so the user can start `/run-cycle`.

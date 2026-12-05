@@ -7,6 +7,7 @@ Plan the following goal as a `bd` epic with small, dependency-ordered child bead
 Goal: $@
 
 Rules for every child bead:
+- **Ticket ID pattern:** Follow `[prefix]-[bd ticket number].[i|b|c].[sub child number]` (`i` for issue/task, `b` for bug, `c` for chore — e.g. `cat-33.i.1`, `cat-33.b.1`, `cat-33.c.1`; parent epic needs no type suffix). Note: `bd create` rejects `--id` and `--parent` together—create with `--id <child-id>` first, then attach via `bd update <child-id> --parent <epic-id>`.
 - **Atomic:** Touches 1–2 files and fits comfortably in a single small-context session.
 - **Concrete description** using this exact template:
   - `Repo:` `<relative repo path, e.g. style_framework>`

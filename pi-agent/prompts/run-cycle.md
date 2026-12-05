@@ -19,8 +19,12 @@ Coordinate **one single-phase cycle** using your subagents. Run **at most ONE su
      - Sanity-check `bd comments <id>`: a bead is only reviewable if `builder` actually submitted it (or it is a previously reviewed parent task whose P0 blockers are now closed). If a newly filed `bug` bead was mistakenly labeled `needs-review` with no `READY FOR REVIEW:` comment, run `bd label remove <id> needs-review` and treat it as a ready bug in Step 3 instead.
      - Otherwise, skip `builder` (Step 3) and go straight to Step 4 to delegate `<id>` to **`reviewer`** and verify it mutated `bd`.
 
-3. **Build phase ONLY (for the selected `bug` from Step 1, explicit bead ID, or next ready `task`):**
-   - Pick the target bead ID (`${1:-from Step 1 or bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose}`) and check its `Repo:` via `bd show <id>`.
+3. **Build phase ONLY (for the selected `bug` from Step 1, explicit bead ID, next ready `task`, or fallback `chore`):**
+   - Pick the target bead ID in strict order:
+     1. Explicit `${1:-}` or the `bug` from Step 1.
+     2. Otherwise, highest-priority ready `task`: `bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose,external,chore`.
+     3. **Fallback when nothing else is left (Priority 4 — Chores):** If no ready bugs, reviews, or tasks remain, deterministically pick the highest-priority ready `chore` (either `bd ready --type chore --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose,external` or `bd ready --label chore --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose,external`). Never stop early while ready chores exist.
+   - Check its `Repo:` via `bd show <id>`.
    - If `<repo>` is already cloned locally, run `git -C <repo> status --short`. If it has uncommitted changes, **STOP** and ask the user whether to commit, stash, or revert them before branching `bead/<id>`.
    - Delegate to the **`builder`** subagent (ephemeral) with the exact bead ID (it will clone/fetch if needed, branch `bead/<id>` off `base` or `bead/<blocked-id>`, commit + push its verified changes, record the commit SHA, and swap `in-progress` → `needs-review`).
    - If `builder` reports `BLOCKED`, stop immediately and report the blocker to the user.

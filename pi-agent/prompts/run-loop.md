@@ -2,7 +2,7 @@
 description: "Continuously run sequential build -> review cycles until no workable bugs, reviews, or tasks remain (with safety circuit-breakers)"
 argument-hint: "[max-cycles=10]"
 ---
-Run sequential build → review cycles continuously until the queue has **no workable beads left** (or a safety circuit-breaker trips). Run subagents **one at a time** (never in parallel—the local GPU runs `--parallel 1`). **Do not `read` project source or test files in this coordinator session.** **Never pass a `session` parameter when calling `builder` or `reviewer`** (omitting `session` guarantees a strictly fresh, ephemeral context every call).
+Run sequential build → review cycles continuously until the queue has **no workable beads left** (or a safety circuit-breaker trips). Run subagents **one at a time** (never in parallel—the local GPU runs `--parallel 1`), and **never batch dependent steps** (e.g. `builder` → label check → `reviewer`) into one message/turn since parallel tool calls execute concurrently. **Do not `read` project source or test files in this coordinator session.** **Never pass a `session` parameter when calling `builder` or `reviewer`** (omitting `session` guarantees a strictly fresh, ephemeral context every call).
 
 Max cycles for this run: `${1:-10}`
 
@@ -19,15 +19,20 @@ Repeat for `cycle = 1 .. ${1:-10}`:
      Run `bd ready --label needs-review`.
      If non-empty, pick the highest-priority bead `<id>`, sanity-check `bd comments <id>` (if it is a brand-new `bug` with no `READY FOR REVIEW:` comment, run `bd label remove <id> needs-review` and send it to **Step 3** instead); otherwise delegate `<id>` directly to **`reviewer`** (ephemeral) and jump to **Step 5**.
    - **Priority 3 — Open unbuilt `task` beads:**
-     Run `bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan`.
+     Run `bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose,external,chore`.
      If non-empty, pick the highest-priority `task` → go to **Step 3 (Build → Review)**.
-   - **Done condition:** If all three queues are empty, **exit the loop** and go to **Step 6 (Final Report)**.
+   - **Priority 4 — Fallback `chore` beads (ONLY when Priorities 1–3 are all empty):**
+     Run `bd ready --type chore --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose,external` and `bd ready --label chore --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose,external`.
+     If non-empty, deterministically pick the highest-priority `chore` → go to **Step 3 (Build → Review)**. Never stop early while ready chores remain.
+   - **Done condition:** Only when all four queues (`bug`, `needs-review`, `task`, `chore`) are empty, **exit the loop** and go to **Step 6 (Final Report)**.
 
 3. **Dirty-tree check & Build:**
    - Check `Repo:` via `bd show <id>`. If `<repo>` is already cloned locally, run `git -C <repo> status --short`. If dirty, **STOP immediately** and ask the user how to handle uncommitted changes.
    - Delegate `<id>` to **`builder`** (ephemeral).
-   - **Circuit-breaker:** If `builder` reports `BLOCKED`, **STOP immediately** and go to Step 6.
-   - Verify handoff via `bd label list <id>`: if `needs-review` is missing or `in-progress` is still present, **STOP immediately** with `BUILDER PROTOCOL VIOLATION` and go to Step 6.
+   - **Circuit-breaker & out-of-scope `BLOCKED` runbook:**
+     - If `builder` reports `BLOCKED` due to an out-of-scope defect/prerequisite in untouched code: push the WIP `bead/<id>` branch, file an atomic P0 `bug` bead under the parent epic with `Base branch: bead/<id>`, wire `bd dep add <id> <bug-id>`, remove `in-progress` from `<id>`, and continue to the next cycle (the P0 bug will run first).
+     - For any other `BLOCKED` (2-strike failure, missing tooling, unresolvable ambiguity), **STOP immediately** and go to Step 6.
+   - **Verify handoff (use exact label/JSON commands only):** Run `bd label list <id>` (or `bd show <id> --json`)—never splice `head`/`tail` across multiple `bd` outputs. If `needs-review` is missing or `in-progress` is still present, **STOP immediately** with `BUILDER PROTOCOL VIOLATION` and go to Step 6.
 
 4. **Review:**
    - Delegate `<id>` to **`reviewer`** (ephemeral, fresh context).

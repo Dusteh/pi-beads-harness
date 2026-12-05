@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Unset blank optional cloud API keys passed from .env so Pi does not treat "" as a configured key
+for api_key_var in \
+  ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY OPENROUTER_API_KEY \
+  XAI_API_KEY GROQ_API_KEY MISTRAL_API_KEY DEEPSEEK_API_KEY; do
+  if [[ -z "${!api_key_var:-}" ]]; then
+    unset "$api_key_var"
+  fi
+done
+
 # Configure git identity for commits made inside the ephemeral container
 git config --global user.name "${GIT_AUTHOR_NAME:-Pi Agent}"
 git config --global user.email "${GIT_AUTHOR_EMAIL:-pi-agent@local}"
@@ -49,6 +58,10 @@ EOF
 fi
 
 # Bead-driven auto-clone: if BEAD_ID is set, read Repo: from the bead and clone it before Pi starts
+HARNESS_PROVIDER=""
+HARNESS_MODEL=""
+HARNESS_THINKING=""
+HARNESS_CFG_PATH=""
 if [[ -n "${BEAD_ID:-}" && -d .beads ]]; then
   repo_spec="$(bd show "$BEAD_ID" --json 2>/dev/null | python3 -c '
 import json, re, sys
@@ -82,7 +95,146 @@ if m: print(m.group(1).rstrip("/"))
         mise trust "./${repo_dir}" >/dev/null 2>&1 || true
         (cd "./${repo_dir}" && mise install --yes && mise reshim) || echo "[entrypoint] WARNING: mise install failed for ./${repo_dir}" >&2
       fi
+      # Per-repo agent persona overrides via <repo>/.pi/agents/*.md
+      # Composes key-by-key frontmatter + prompt body onto ~/.pi/agent/agents/<name>.md
+      if [[ -d "./${repo_dir}/.pi/agents" ]]; then
+        python3 - "./${repo_dir}/.pi/agents" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/agents" "./.pi/agents" <<'PY'
+import pathlib, sys
+
+repo_agents = pathlib.Path(sys.argv[1])
+base_agents = pathlib.Path(sys.argv[2])
+out_agents = pathlib.Path(sys.argv[3])
+
+def split_md(text: str):
+    if text.startswith("---\n"):
+        end = text.find("\n---\n", 4)
+        if end != -1:
+            return text[4:end].splitlines(), text[end + 5:]
+        if text.endswith("\n---"):
+            return text[4:-4].splitlines(), ""
+    return [], text
+
+def parse_kv(lines):
+    order = []
+    data = {}
+    for ln in lines:
+        s = ln.strip()
+        if not s or s.startswith("#") or ":" not in ln:
+            continue
+        k, v = ln.split(":", 1)
+        k = k.strip()
+        v = v.strip()
+        if k not in data:
+            order.append(k)
+        data[k] = v
+    return order, data
+
+md_files = sorted(repo_agents.glob("*.md"))
+if md_files:
+    out_agents.mkdir(parents=True, exist_ok=True)
+    for src in md_files:
+        repo_fm_lines, repo_body = split_md(src.read_text(encoding="utf-8"))
+        base_file = base_agents / src.name
+        if not base_file.is_file():
+            (out_agents / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+            print(f"[entrypoint] Loaded custom repo persona: .pi/agents/{src.name}")
+            continue
+
+        base_fm_lines, base_body = split_md(base_file.read_text(encoding="utf-8"))
+        b_order, b_map = parse_kv(base_fm_lines)
+        r_order, r_map = parse_kv(repo_fm_lines)
+
+        replace_prompt = r_map.pop("replacePrompt", "").lower() in ("true", "yes", "1")
+        merged_order = list(b_order)
+        merged_map = dict(b_map)
+        for k in r_order:
+            if k == "replacePrompt":
+                continue
+            if k not in merged_map:
+                merged_order.append(k)
+            merged_map[k] = r_map[k]
+
+        if repo_body.strip():
+            if replace_prompt:
+                merged_body = repo_body.lstrip("\n")
+            else:
+                merged_body = base_body.rstrip() + "\n\n## Project-Specific Persona Instructions\n" + repo_body.strip() + "\n"
+        else:
+            merged_body = base_body.lstrip("\n")
+
+        fm_text = "\n".join(f"{k}: {merged_map[k]}" for k in merged_order)
+        (out_agents / src.name).write_text(f"---\n{fm_text}\n---\n{merged_body}", encoding="utf-8")
+        overrides = ", ".join(f"{k}={merged_map[k]}" for k in r_order if k != "replacePrompt")
+        print(f"[entrypoint] Composed repo persona .pi/agents/{src.name} ({overrides or 'prompt overlay'})")
+PY
+      fi
+      # Per-repo harness model override via .pi-harness.json
+      if [[ -f "./${repo_dir}/.pi-harness.json" ]]; then
+        HARNESS_CFG_PATH="./${repo_dir}/.pi-harness.json"
+        if cfg_parsed="$(python3 - "$HARNESS_CFG_PATH" <<'PY'
+import json, sys
+path = sys.argv[1]
+try:
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+except Exception as e:
+    sys.stderr.write(f"[entrypoint] WARNING: failed to parse {path}: {e}\n")
+    sys.exit(1)
+if not isinstance(data, dict):
+    sys.stderr.write(f"[entrypoint] WARNING: {path} must be a JSON object\n")
+    sys.exit(1)
+for key in ("provider", "model", "thinking"):
+    val = data.get(key)
+    if val is None:
+        print("")
+    elif isinstance(val, str):
+        print(val.strip())
+    else:
+        sys.stderr.write(f"[entrypoint] WARNING: ignoring non-string '{key}' in {path}\n")
+        print("")
+PY
+        )"; then
+          {
+            IFS= read -r HARNESS_PROVIDER || true
+            IFS= read -r HARNESS_MODEL || true
+            IFS= read -r HARNESS_THINKING || true
+          } <<< "$cfg_parsed"
+        fi
+      fi
     fi
+  fi
+fi
+
+if [[ "${1:-}" == "pi" ]] && [[ -n "$HARNESS_PROVIDER" || -n "$HARNESS_MODEL" || -n "$HARNESS_THINKING" ]]; then
+  has_provider=false
+  has_model=false
+  has_thinking=false
+  for arg in "${@:2}"; do
+    case "$arg" in
+      --) break ;;
+      --provider|--provider=*) has_provider=true ;;
+      --model|--model=*) has_model=true ;;
+      --thinking|--thinking=*) has_thinking=true ;;
+    esac
+  done
+  extra_pi_args=()
+  if [[ -n "$HARNESS_PROVIDER" && "$has_provider" == "false" ]]; then
+    if [[ -n "$HARNESS_MODEL" || "$has_model" == "true" ]]; then
+      extra_pi_args+=(--provider "$HARNESS_PROVIDER")
+    else
+      echo "[entrypoint] WARNING: ignoring 'provider' in ${HARNESS_CFG_PATH} because 'model' is not set" >&2
+    fi
+  fi
+  if [[ -n "$HARNESS_MODEL" && "$has_model" == "false" ]]; then
+    extra_pi_args+=(--model "$HARNESS_MODEL")
+  fi
+  if [[ -n "$HARNESS_THINKING" && "$has_thinking" == "false" ]]; then
+    extra_pi_args+=(--thinking "$HARNESS_THINKING")
+  fi
+  if [[ ${#extra_pi_args[@]} -gt 0 ]]; then
+    echo "[entrypoint] Applying ${HARNESS_CFG_PATH}: ${extra_pi_args[*]}"
+    shift
+    exec pi "${extra_pi_args[@]}" "$@"
   fi
 fi
 

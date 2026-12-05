@@ -13,16 +13,16 @@ A small-context, guardrail-first workflow harness for running **Pi** (`pi-coding
   | `needs-decompose` | Timed-out/oversized bead awaiting split | `bd list --label needs-decompose` (split by `planner` via `/decompose-bead`; children tagged `decomposed-once`) |
   | `in-progress` | Actively building (or orphaned if idle) | `bd list --label in-progress` |
   | `needs-review` | Waiting for review / re-review | `bd ready --label needs-review` (auto-hides while blocked by P0 bugs) |
-  | `needs-hitl` | Waiting for human manual test | `bd list --label needs-hitl` (resolved via `/hitl <id> pass\|fail`) |
+  | `needs-hitl` | Waiting for human manual test / intervention | `bd list --label needs-hitl` (resolved via Forgejo `/hitl pass\|fail\|retry\|review\|decompose` comment or `/hitl <id> ...`) |
 
-- **Bead-driven repos & branch-per-bead git isolation:**
+- **Bead-driven repos & branch-per-epic / branch-per-bead git isolation:**
   - Each bead specifies its own `Repo: owner/repo` (supports cross-repo epics). `entrypoint.sh` deterministically pre-clones the bead's repo into `/home/agent/work` before Pi starts.
-  - Regular tasks branch `bead/<id>` off `base`; blocking sub-tasks / P0 `bug` beads branch `bead/<bug-id>` off `bead/<blocked-id>`.
-  - `builder` commits and pushes verified changes (strict exit code `0`) and records `commit=<sha>` before swapping `in-progress` → `needs-review`; `reviewer` (`thinking: low`, read-only) runs in its own single-phase cycle—it executes `Verify` first (fail-fast), checks goal coverage, test integrity, scope, and runtime bugs on `git diff <parent>...HEAD`, and merges + deletes `bead/<id>` (recording the merge `commit=<sha>`) on `PASS` (or `/hitl pass`).
-  - **Epic-level code hygiene & Forgejo PR (`/hygiene-epic <epic-id>`):** Code style, dead code, deduplication, and refactoring are deferred until all child beads of an epic are closed. The `hygiene` specialist cleans up touched files, runs the **full test & lint suite (exit `0`)**, and opens one consolidated Forgejo PR (`forgejo-sync pr`) linking the epic and all child `#issues` for human sign-off and final merge.
-- **Project-agnostic repo toolchain contract (`mise.toml` + `AGENTS.md`):**
-  - Target repos declare their runtimes/linters in `mise.toml` (or `.tool-versions`), stack rules in repo-root `AGENTS.md`, and LSPs in `.pi-lsp.json`.
-  - `entrypoint.sh` automatically runs `mise trust && mise install --yes` in user-space backed by persistent Docker volumes (`mise-data`, `mise-cache`) so ephemeral containers acquire repo tooling once and stay stack-agnostic. Missing OS-level tools fail fast with `BLOCKED: MISSING TOOLING`.
+  - Each epic `<epic-id>` gets a dedicated `epic/<epic-id>` branch auto-created from `base` on its first bead and kept up to date by merging `base` into `epic/<epic-id>` on build/merge/hygiene. Regular epic tasks branch `bead/<id>` off `epic/<epic-id>` (standalone tasks fall back to `base`); blocking sub-tasks / P0 `bug` beads branch `bead/<bug-id>` off `bead/<blocked-id>`.
+  - `builder` (strict TDD, favoring immutability and avoiding state mutation) commits and pushes verified changes (strict exit code `0`) and records `commit=<sha>` before swapping `in-progress` → `needs-review`; `reviewer` (`thinking: low`, read-only) runs in its own single-phase cycle—it executes `Verify` first (fail-fast), checks goal coverage, test integrity, scope, and runtime bugs on `git diff <parent>...HEAD`, and merges + deletes `bead/<id>` (recording the merge `commit=<sha>`) on `PASS` (or `/hitl pass`).
+  - **Epic-level code hygiene & Forgejo PR (`/hygiene-epic <epic-id>`):** Code style, dead code, deduplication, and refactoring are deferred until all child beads of an epic are closed. The **read-only** `hygiene` specialist merges the root branch into `epic/<epic-id>`, runs the **full test & lint suite (exit `0`)**, and delegates any hygiene findings into atomic `chore` beads (or `needs-plan` for larger refactors) so every change goes through the audited `builder` → `reviewer` pipeline; once clean, it opens one consolidated Forgejo PR (`epic/<epic-id>` → root branch) linking the epic and all child `#issues` for human sign-off and final merge.
+- **Project-agnostic repo toolchain & model contract (`mise.toml` + `AGENTS.md` + `.pi/agents/*.md` + `.pi-harness.json`):**
+  - Target repos declare their runtimes/linters in `mise.toml` (or `.tool-versions`), stack rules in repo-root `AGENTS.md`, LSPs in `.pi-lsp.json`, per-persona model/thinking/tool overrides in `.pi/agents/*.md` (composable onto the harness defaults—setting just `model` and `thinking` in frontmatter inherits all harness guardrails, tools, and prompt body; adding body text appends project-specific persona notes unless `replacePrompt: true`), and optional root-coordinator LLM overrides in `.pi-harness.json` (e.g. `{"model": "anthropic/claude-sonnet-4-5"}`, with optional `"provider"` and `"thinking"` fields).
+  - `entrypoint.sh` automatically runs `mise trust && mise install --yes` in user-space backed by persistent Docker volumes (`mise-data`, `mise-cache`) so ephemeral containers acquire repo tooling once and stay stack-agnostic, and injects `--model`/`--provider`/`--thinking` into `pi` from `.pi-harness.json` (using cloud API keys supplied via `.env`, never stored in the target repo). Missing OS-level tools fail fast with `BLOCKED: MISSING TOOLING`.
 - **Bug-first priority & single-defect P0 filing:** Open P0 `bug` beads are always built before re-reviewing parent tasks. On review failure, each distinct defect becomes its own P0 `bug` bead under the parent epic blocking the failed bead.
 - **Idle watchdog & automatic planner decomposition (`run-loop.sh`):**
   - Monitors live output; stops the container cleanly if a cycle has no new tool activity for `--idle-timeout` / `IDLE_TIMEOUT` (default `900s` = 15 min) **or** exceeds the hard wall-clock cap `--cycle-timeout` / `MAX_CYCLE_SECONDS` (default `1800s` = 30 min).
@@ -145,7 +145,7 @@ flowchart TD
 - `pi-agent/agents/` — Subagent personas: `planner`, `builder`, `reviewer`, `hygiene`, `auditor`, `explore`.
 - `pi-agent/prompts/` — Slash commands: `/plan-loop`, `/plan-beads`, `/decompose-bead`, `/run-cycle`, `/run-loop`, `/work-bead`, `/review-bead`, `/hitl`, `/hygiene-epic`, `/audit-loop`.
 - `tools/forgejo_sync.py` — Temporary Forgejo ↔ `bd` bidirectional issue sync & epic PR helper (`forgejo-sync pull|push|sync|pr`). Designed as a single thin adapter to be replaced by native `bd gitea sync` once [gastownhall/beads#8632](https://github.com/gastownhall/beads/pull/8632) merges.
-- `config/` — Reference configs: `models.example.json`, `models.container.json`, `settings.example.json`, `.pi-lsp.lua.json`.
+- `config/` — Reference configs: `models.example.json`, `models.container.json`, `settings.example.json`, `.pi-lsp.lua.json`, `.pi-harness.example.json`.
 - `setup.sh` — Guided fresh-install script (prereqs, `.env`, Forgejo auto-detection & interactive `GIT_USER`/`GIT_TOKEN` prompt, container build).
 - `sync-forgejo.sh` — Programmatically creates Forgejo repos via API, adds a `forgejo` remote, and pushes `base` + `bead/*` branches.
 - `run-agent.sh` — Launches an interactive ephemeral Pi container (or one-off command) connected to `beads-db`.
@@ -160,7 +160,8 @@ flowchart TD
   - `git`
 - **LLM backend (bring your own):**
   - Local via **Docker Model Runner** (`docker model`), Ollama, llama.cpp, vLLM, or any OpenAI/Anthropic-compatible API endpoint.
-  - Point `config/models.container.json` at your endpoint (`http://host.docker.internal:12434/engines/llama.cpp/v1` is pre-filled for Docker Model Runner on the host).
+  - Point `config/models.container.json` at your default endpoint (`http://host.docker.internal:12434/engines/llama.cpp/v1` is pre-filled for Docker Model Runner on the host).
+  - **Per-project cloud model overrides:** Add your provider API key(s) (e.g. `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`) to `.env`, and add a `.pi-harness.json` file at the root of any target repo that should override the default local model (see `config/.pi-harness.example.json`). Explicit `--model` CLI flags still take precedence.
 - **Optional host CLIs** *(already baked into the agent container)*:
   - `bd` (Beads CLI), `bt` (Beads TUI), `pi` (`@earendil-works/pi-coding-agent`).
 
@@ -198,7 +199,9 @@ tail -f logs/run-loop-latest.log
 ./run-agent.sh --db gm --prefix gm -- forgejo-sync push
 ./run-agent.sh --db gm --prefix gm -- forgejo-sync pull --repo <owner>/<repo>
 ```
-Inside interactive Pi: `/plan-loop [goal | owner/repo]` → `/run-cycle` or `/run-loop [max=10]` → `/hitl <id> pass|fail` → `/audit-loop`.
+Inside interactive Pi: `/plan-loop [goal | owner/repo]` → `/run-cycle` or `/run-loop [max=10]` → `/hitl <id> pass|fail|retry|review|decompose` → `/audit-loop`.
+
+While `run-loop.sh` is running, you can also resolve `needs-hitl` tickets directly from the Forgejo issue UI by posting a comment starting with `/hitl pass [notes]`, `/hitl fail <what failed>`, `/hitl retry [guidance]`, `/hitl review [notes]`, or `/hitl decompose [notes]`. `forgejo-sync sync` processes the command deterministically via `bead-hitl` at the start of the next cycle (if the queue already drained, restart `./run-loop.sh` after commenting).
 
 > **Note on agent & model tuning:** Selecting a model, sizing `contextWindow` / `maxTokens`, choosing `thinking` levels per persona (`pi-agent/agents/*.md`), and tuning sampling flags (e.g., `--repeat-penalty`) depend heavily on your hardware and model family—tuning the agent is intentionally left as an exercise for the user. Use `/audit-loop` after a few runs to inspect token usage, tool errors, and thinking loops.
 

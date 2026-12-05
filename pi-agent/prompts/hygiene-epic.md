@@ -1,15 +1,19 @@
 ---
-description: Run the epic-level code hygiene and full-test pre-merge pass for a completed epic
-argument-hint: "<epic-id> [target-branch=main]"
+description: Run the read-only epic-level code hygiene audit and full-test pre-merge gate for a completed epic
+argument-hint: "<epic-id> [target-root-branch]"
 ---
-Run the epic-level **code hygiene and full-test pre-merge gate** for epic `$1` (target merge branch: `${2:-main}`).
+Run the **read-only** epic-level **code hygiene audit and full-test pre-merge gate** for epic `$1` (epic branch: `epic/$1`, target root branch: `${2:-auto-detect repo default branch (e.g. base, main, master, core, trunk)}`). **Never edit source files directly**—any hygiene improvements must be filed as `bd` tickets to be planned/worked/reviewed through the normal pipeline.
 
 1. Delegate to the **`hygiene`** subagent (ephemeral, fresh context) with:
    - Epic ID: `$1`
-   - Target merge branch: `${2:-main}`
+   - Epic branch: `epic/$1`
+   - Target root branch: `${2:-auto-detect via origin/HEAD}`
 2. Confirm the subagent verified that:
    - All child beads under `$1` are `closed`
-   - Any hygiene cleanups were strictly behavior-preserving and scoped to files touched by `$1`
-   - The **full test suite and linters** exited `0` after the final edit
-   - `forgejo-sync pr --epic $1 --head <branch> --base ${2:-main}` opened (or updated) the epic-level Forgejo PR linking `$1` and all child issues
-3. Report the hygiene summary, branch (`hygiene/$1` if edits were made, else `base`), full test output, and the **Forgejo PR URL** so the user can review and merge into `${2:-main}` and close `$1`.
+   - `origin/<target-root-branch>` was merged into `epic/$1` so the epic branch is up to date
+   - The **full test suite and linters** were executed
+   - **If findings or failures exist:** atomic follow-up `chore`/`bug` beads were filed under `$1` (with `needs-plan` for larger refactors) and synced to Forgejo—with **no direct code edits** and no PR opened yet.
+   - **If clean & green (exit `0`):** `forgejo-sync pr --epic $1 --head epic/$1` opened (or updated) the epic-level Forgejo PR linking `$1` and all child issues.
+3. Report either:
+   - The list of filed hygiene/follow-up beads (ready for `/plan-loop` or `./run-loop.sh`), OR
+   - The hygiene pass summary, branch (`epic/$1`), target root branch, full test output, and the **Forgejo PR URL** for human review and merge.

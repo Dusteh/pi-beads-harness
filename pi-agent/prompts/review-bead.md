@@ -18,20 +18,23 @@ Act as an independent, stack-agnostic reviewer (merge gate) for **one** bead. **
    - Limit external lookups outside the diff to at most **2 targeted `grep`/`read` calls total**. Never read unrelated files or full test suites just because they appear in `Verify`.
    - Check only:
      - Every bullet in `Goal` is genuinely implemented
-     - Unit tests actually test the new/changed behavior (not mocked away or weakened)
+     - **TDD / Test integrity (MANDATORY):** For any code or bug-fix bead (not pure docs/config), the diff MUST add or update a unit test exercising the changed behavior (not mocked away or weakened)—**auto-FAIL** if executable code changed with zero test additions/updates.
      - Changes stay inside `Target files` and `Out of scope`
      - No glaring runtime/integration bugs missed by unit tests (respecting the target repo's `AGENTS.md` critical rules, if present)
 4. **Decide outcome via `bash` (MANDATORY — pick exactly one):**
    - **Printing `FAIL`, `PASS`, or `HITL` in text does NOT count.** You MUST execute `bead-review` via `bash` before stopping.
    - **FAIL (bugs, missing requirements, test-cheating, scope violations, or non-zero `Verify`):**
-     - For **each distinct defect**, create a separate, atomic P0 `bug` bead under the same parent epic (including `Base branch: bead/<id>`):
+     - For **each distinct defect**, create a separate, atomic P0 `bug` bead under the same parent epic (including `Base branch: bead/<id>`), following the ticket ID pattern `[prefix]-[bd ticket number].[i|b|c].[sub child number]` (`i` for issue/task, `b` for bug, `c` for chore — e.g. `cat-33.b.1`):
        `bd create --type bug --priority 0 --parent <epic-id> --title "<concise fix>" --description "Repo: <repo>\nBase branch: bead/<id>\nTarget files: ...\nGoal: ...\nOut of scope: ...\nVerify: ..."`
      - Make each defect bead block `<id>`: `bd dep add <id> <bug-id>`
      - Record concrete findings on `<id>` and sync:
        `bead-review fail <id> <repo> "<bulleted findings with file:line and Verify result>" "<bug-ids>"`
      - Stop and report the findings and filed defect beads.
-   - **PASS, BUT REQUIRES MANUAL TEST (`Manual test (HITL)` present or UI/interactive/external runtime behavior changed):**
-     - `bead-review hitl <id> <repo> <parent-branch> "Review findings: <checks/files verified> | Manual steps: <exact steps>"`
+   - **PASS, BUT REQUIRES MANUAL TEST (ONLY when `Manual test (HITL)` is NOT `none`):**
+     - **Never escalate to HITL if the bead declares `Manual test (HITL): none`**—use `bead-review pass` or `fail` instead.
+     - **HITL steps must NEVER ask the tester to modify source code OR manually create test files/spreadsheets/sample data.** If a component isn't wired into the running app yet, `pass` on automated checks and defer visual verification to the designated HITL bead; if a required test fixture or testing utility is missing, **FAIL** and file a P0 bug bead to generate/commit it.
+     - Attach any required test fixture(s) directly to the Forgejo issue via repeatable `--attach <path>`:
+     - `bead-review hitl <id> <repo> <parent-branch> "<concise checks/files verified>" --steps "<exact human-readable numbered steps: what command/app/utility to launch, exact actions using the attached fixture(s), and what expected result counts as PASS vs FAIL>" [--attach <fixture-path> ...]`
      - Stop and ask the user to run the manual test and confirm pass/fail.
    - **PASS (all `Verify` tests passed; merge `bead/<id>` → `<parent-branch>`, push, delete branch, comment `commit=<sha>`, and close):**
      - `bead-review pass <id> <repo> <parent-branch> "<Verify result, files/lines checked, goal & test integrity verified>"`

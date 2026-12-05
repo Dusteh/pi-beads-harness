@@ -11,7 +11,8 @@ Usage:
   forgejo-sync sync [--repo owner/repo] [--bd-dir path]
   forgejo-sync push [--repo owner/repo] [--bd-dir path]
   forgejo-sync pull --repo owner/repo [--bd-dir path]
-  forgejo-sync pr --epic <epic-id> --head <branch> [--base main] [--repo owner/repo]
+  forgejo-sync pr --epic <epic-id> --head <branch> [--base <root>] [--repo owner/repo] [--notes <text> | --notes-file <path>]
+  forgejo-sync attach --bead <bead-id> [--repo owner/repo] <file1> [file2 ...]
 """
 
 from __future__ import annotations
@@ -19,18 +20,24 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import mimetypes
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 
 BD_MARKER_RE = re.compile(r"<!--\s*bd-id:\s*([A-Za-z0-9._-]+)\s*-->")
 BD_COMMENT_MARKER_RE = re.compile(r"<!--\s*bd-comment:\s*([A-Za-z0-9._-]+)\s*-->")
+FJ_COMMENT_MARKER_RE = re.compile(r"<!--\s*fj-comment:\s*(\d+)\s*-->")
+FJ_ORIGIN_MARKER_RE = re.compile(r"<!--\s*fj-origin:\s*(\d+)\s*-->")
+HITL_CMD_RE = re.compile(r"^/hitl\s+(pass|fail|retry|review|decompose)(?:\s+(.*))?$", re.IGNORECASE)
 REPO_LINE_RE = re.compile(r"^Repo:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", re.MULTILINE)
 
 LABEL_COLORS = {
@@ -47,6 +54,7 @@ LABEL_COLORS = {
     "needs-plan": "#c5def5",
     "needs-decompose": "#f9d0c4",
     "decomposed-once": "#d4c5f9",
+    "decomposed-parent": "#b6e3ff",
 }
 
 
@@ -143,6 +151,46 @@ class ForgejoClient:
         assert isinstance(res, dict)
         return res
 
+    def list_issue_assets(self, repo: str, number: int) -> list[dict]:
+        res = self.request("GET", f"/repos/{repo}/issues/{number}/assets")
+        return res if isinstance(res, list) else []
+
+    def delete_issue_asset(self, repo: str, number: int, asset_id: int) -> None:
+        self.request("DELETE", f"/repos/{repo}/issues/{number}/assets/{asset_id}")
+
+    def upload_issue_asset(self, repo: str, number: int, file_path: Path) -> dict:
+        filename = file_path.name
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        file_bytes = file_path.read_bytes()
+        boundary = f"----PiHarnessBoundary{uuid.uuid4().hex}"
+        body = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="attachment"; filename="{filename}"\r\n'
+            f"Content-Type: {content_type}\r\n\r\n"
+        ).encode("utf-8") + file_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+        q = urllib.parse.urlencode({"name": filename})
+        url = f"{self.api}/repos/{repo}/issues/{number}/assets?{q}"
+        headers = {
+            "Authorization": f"token {self.token}",
+            "Accept": "application/json",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        }
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        for attempt in range(5):
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    raw = resp.read().decode("utf-8")
+                    return json.loads(raw) if raw else {}
+            except urllib.error.HTTPError as e:
+                err_body = e.read().decode("utf-8", errors="replace")
+                raise RuntimeError(f"Forgejo POST /repos/{repo}/issues/{number}/assets -> HTTP {e.code}: {err_body}") from e
+            except urllib.error.URLError:
+                if attempt == 4:
+                    raise
+                time.sleep(2)
+        return {}
+
     def ensure_labels(self, repo: str, names: list[str]) -> list[int]:
         if repo not in self._label_cache:
             existing = self.request("GET", f"/repos/{repo}/labels?limit=100")
@@ -204,13 +252,22 @@ def sync_push(client: ForgejoClient, bd_dir: str | None, filter_repo: str | None
     issues = export_bd_issues(bd_dir)
     by_id = {i["id"]: i for i in issues}
     by_repo: dict[str, list[dict]] = {}
+    skipped_no_repo: list[str] = []
     for issue in issues:
         repo = extract_repo(issue, by_id)
         if not repo:
+            if (issue.get("status") or "").lower() != "closed":
+                skipped_no_repo.append(issue["id"])
             continue
         if filter_repo and repo != filter_repo:
             continue
         by_repo.setdefault(repo, []).append(issue)
+
+    if skipped_no_repo and not filter_repo:
+        print(
+            f"[push] skipped {len(skipped_no_repo)} open bead(s) without a Forgejo 'Repo: owner/repo' slug: "
+            f"{', '.join(skipped_no_repo)}"
+        )
 
     for repo, repo_issues in by_repo.items():
         existing = client.list_issues(repo, state="all")
@@ -286,6 +343,9 @@ def sync_push(client: ForgejoClient, bd_dir: str | None, filter_repo: str | None
                     txt = (c.get("text") or c.get("body") or "").strip()
                     if not txt:
                         continue
+                    # Never echo comments that originated from Forgejo back onto Forgejo
+                    if FJ_ORIGIN_MARKER_RE.search(txt):
+                        continue
                     ts = (c.get("created_at") or "")[:19].replace("T", " ")
                     cid = c.get("id")
                     if cid is not None and str(cid).strip():
@@ -303,6 +363,100 @@ def sync_push(client: ForgejoClient, bd_dir: str | None, filter_repo: str | None
             if bid in fj_by_bd and issue_changed:
                 updated_n += 1
         print(f"[push] {repo}: {created_n} created, {updated_n} updated ({len(repo_issues)} total)")
+
+
+def parse_hitl_command(body: str) -> tuple[str, str] | None:
+    lines = body.splitlines()
+    first_idx = next((i for i, ln in enumerate(lines) if ln.strip()), None)
+    if first_idx is None:
+        return None
+    m = HITL_CMD_RE.match(lines[first_idx].strip())
+    if not m:
+        return None
+    action = m.group(1).lower()
+    inline_notes = (m.group(2) or "").strip()
+    rest_notes = "\n".join(lines[first_idx + 1 :]).strip()
+    if inline_notes and rest_notes:
+        notes = f"{inline_notes}\n{rest_notes}"
+    else:
+        notes = inline_notes or rest_notes
+    return action, notes
+
+
+def process_forgejo_comments(
+    client: ForgejoClient, bd_dir: str | None, repo: str, open_issues: list[dict]
+) -> tuple[int, int]:
+    bd_issues = export_bd_issues(bd_dir)
+    by_id = {i["id"]: i for i in bd_issues}
+    bead_hitl = shutil.which("bead-hitl") or str(Path(__file__).resolve().parent / "bead_hitl.sh")
+    comments_pulled = 0
+    hitl_resolved = 0
+
+    for fj in open_issues:
+        body = fj.get("body") or ""
+        m = BD_MARKER_RE.search(body)
+        if not m:
+            continue
+        bid = m.group(1)
+        issue = by_id.get(bid)
+        if not issue:
+            continue
+        if (issue.get("status") or "").lower() == "closed":
+            continue
+        if fj.get("comments") == 0:
+            continue
+
+        processed_ids: set[str] = set()
+        for c in issue.get("comments") or []:
+            txt = c.get("text") or c.get("body") or ""
+            for pm in FJ_COMMENT_MARKER_RE.finditer(txt):
+                processed_ids.add(pm.group(1))
+            for om in FJ_ORIGIN_MARKER_RE.finditer(txt):
+                processed_ids.add(om.group(1))
+
+        is_hitl = "needs-hitl" in set(issue.get("labels") or [])
+        hitl_handled = False
+        num = fj["number"]
+
+        for fc in client.list_issue_comments(repo, num):
+            fc_body = (fc.get("body") or "").strip()
+            if not fc_body or BD_COMMENT_MARKER_RE.search(fc_body):
+                continue
+            fc_id = str(fc.get("id") or "").strip()
+            if not fc_id or fc_id in processed_ids:
+                continue
+
+            if is_hitl and not hitl_handled:
+                parsed = parse_hitl_command(fc_body)
+                if parsed:
+                    action, notes = parsed
+                    cmd = [bead_hitl, action, bid, "--source-comment", fc_id, "--no-sync"]
+                    if notes:
+                        cmd.extend(["--", notes])
+                    res = subprocess.run(cmd, cwd=bd_dir or None, capture_output=True, text=True, check=False)
+                    out = (res.stdout or "").strip()
+                    err = (res.stderr or "").strip()
+                    if res.returncode == 0:
+                        print(f"[hitl] {repo}#{num} ({bid}) /hitl {action}: {out}")
+                        hitl_resolved += 1
+                    else:
+                        print(
+                            f"[hitl] {repo}#{num} ({bid}) /hitl {action} FAILED (rc={res.returncode}): {err or out}",
+                            file=sys.stderr,
+                        )
+                    hitl_handled = True
+                    processed_ids.add(fc_id)
+                    continue
+
+            user_obj = fc.get("user") or {}
+            author = (user_obj.get("login") or user_obj.get("username") or "user").strip()
+            formatted = f"[Forgejo @{author}]:\n{fc_body}\n\n<!-- fj-origin: {fc_id} -->"
+            run_bd(["comment", bid, formatted], bd_dir)
+            processed_ids.add(fc_id)
+            comments_pulled += 1
+            print(f"[pull-comment] {repo}#{num} ({bid}) <- @{author} (comment #{fc_id})")
+
+    return comments_pulled, hitl_resolved
 
 
 def sync_pull(client: ForgejoClient, bd_dir: str | None, repo: str) -> None:
@@ -343,9 +497,14 @@ def sync_pull(client: ForgejoClient, bd_dir: str | None, repo: str) -> None:
         merged_ids = sorted(set(cur_ids + label_ids))
         client.request("PATCH", f"/repos/{repo}/issues/{num}", {"body": new_body})
         client.request("PUT", f"/repos/{repo}/issues/{num}/labels", {"labels": merged_ids})
+        fj["body"] = new_body
         print(f"[pull] {repo}#{num} -> {bid} (labeled needs-plan)")
         pulled += 1
-    print(f"[pull] {repo}: {pulled} new intake issue(s) pulled")
+    comments_pulled, hitl_resolved = process_forgejo_comments(client, bd_dir, repo, existing)
+    print(
+        f"[pull] {repo}: {pulled} new intake issue(s), "
+        f"{comments_pulled} comment(s) pulled, {hitl_resolved} HITL command(s) resolved"
+    )
 
 
 def open_epic_pr(
@@ -353,8 +512,9 @@ def open_epic_pr(
     bd_dir: str | None,
     epic_id: str,
     head_branch: str,
-    base_branch: str,
+    base_branch: str | None,
     filter_repo: str | None,
+    extra_notes: str | None = None,
 ) -> None:
     issues = export_bd_issues(bd_dir)
     by_id = {i["id"]: i for i in issues}
@@ -365,6 +525,11 @@ def open_epic_pr(
     repo = filter_repo or extract_repo(epic, by_id)
     if not repo:
         raise SystemExit(f"ERROR: could not determine Forgejo repo for epic '{epic_id}' (pass --repo owner/repo).")
+
+    if not base_branch:
+        repo_info = client.request("GET", f"/repos/{repo}")
+        default_br = (repo_info.get("default_branch") if isinstance(repo_info, dict) else "") or ""
+        base_branch = default_br.strip() or "base"
 
     # Ensure target base branch exists on Forgejo before opening the PR
     try:
@@ -416,6 +581,11 @@ def open_epic_pr(
         lines.append("### Hygiene & Pre-Merge Verification")
         lines.append(hygiene_notes[-1])
 
+    if extra_notes and extra_notes.strip():
+        lines.append("")
+        lines.append("### Notes")
+        lines.append(extra_notes.strip())
+
     lines.append("")
     lines.append(f"<!-- bd-epic-pr: {epic_id} -->")
     pr_body = "\n".join(lines).strip() + "\n"
@@ -451,14 +621,63 @@ def open_epic_pr(
         print(f"[pr] Opened PR #{num} ({head_branch} -> {base_branch}): {pr_url}")
 
 
+def attach_files_to_bead(
+    client: ForgejoClient,
+    bd_dir: str | None,
+    bead_id: str,
+    file_paths: list[str],
+    filter_repo: str | None,
+) -> None:
+    issues = export_bd_issues(bd_dir)
+    by_id = {i["id"]: i for i in issues}
+    issue = by_id.get(bead_id)
+    if not issue:
+        raise SystemExit(f"ERROR: bead '{bead_id}' not found in bd.")
+
+    repo = filter_repo or extract_repo(issue, by_id)
+    if not repo:
+        raise SystemExit(
+            f"ERROR: could not determine Forgejo repo for bead '{bead_id}' (pass --repo owner/repo)."
+        )
+
+    def find_issue_number() -> int | None:
+        for fj in client.list_issues(repo, state="all"):
+            m = BD_MARKER_RE.search(fj.get("body") or "")
+            if m and m.group(1) == bead_id:
+                return int(fj["number"])
+        return None
+
+    num = find_issue_number()
+    if num is None:
+        sync_push(client, bd_dir, repo)
+        num = find_issue_number()
+    if num is None:
+        raise SystemExit(f"ERROR: could not find or create Forgejo issue for bead '{bead_id}' in '{repo}'.")
+
+    existing_assets = {a.get("name"): a.get("id") for a in client.list_issue_assets(repo, num)}
+    for raw_path in file_paths:
+        p = Path(raw_path)
+        if not p.is_file():
+            raise SystemExit(f"ERROR: attachment file not found: {raw_path}")
+        if p.name in existing_assets and existing_assets[p.name] is not None:
+            client.delete_issue_asset(repo, num, int(existing_assets[p.name]))
+        uploaded = client.upload_issue_asset(repo, num, p)
+        dl_url = uploaded.get("browser_download_url") or p.name
+        print(f"[attach] {repo}#{num} ({bead_id}): attached {p.name} ({dl_url})")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Temporary Forgejo <-> bd issue sync bridge")
-    parser.add_argument("action", choices=["push", "pull", "sync", "pr"])
+    parser.add_argument("action", choices=["push", "pull", "sync", "pr", "attach"])
+    parser.add_argument("files", nargs="*", help="Attachment file paths (for action=attach)")
     parser.add_argument("--repo", help="Forgejo owner/repo slug (required for pull)")
     parser.add_argument("--bd-dir", help="Optional directory containing .beads (passed to bd -C)")
+    parser.add_argument("--bead", help="Bead ID (required for attach)")
     parser.add_argument("--epic", help="Epic bead ID (required for pr)")
     parser.add_argument("--head", help="Source branch for PR (required for pr)")
-    parser.add_argument("--base", default="main", help="Target branch for PR (default: main)")
+    parser.add_argument("--base", default=None, help="Target root branch for PR (default: auto-detected from Forgejo repo default_branch)")
+    parser.add_argument("--notes", help="Additional markdown notes to append to the PR description (for action=pr)")
+    parser.add_argument("--notes-file", help="Path to a markdown file whose contents are appended to the PR description (for action=pr)")
     parser.add_argument("--url", help="Forgejo base URL (default: GIT_REMOTE_BASE or 127.0.0.1:3030)")
     parser.add_argument("--token", help="Forgejo API token (default: GIT_TOKEN or .env)")
     args = parser.parse_args()
@@ -466,10 +685,23 @@ def main() -> int:
     url, token = resolve_config(args)
     client = ForgejoClient(url, token)
 
+    if args.action == "attach":
+        if not args.bead or not args.files:
+            raise SystemExit("ERROR: --bead <bead-id> and at least one file path are required for 'attach'.")
+        attach_files_to_bead(client, args.bd_dir, args.bead, args.files, args.repo)
+        return 0
+
     if args.action == "pr":
         if not args.epic or not args.head:
             raise SystemExit("ERROR: --epic and --head are required for 'pr'.")
-        open_epic_pr(client, args.bd_dir, args.epic, args.head, args.base, args.repo)
+        extra_notes = args.notes or ""
+        if args.notes_file:
+            nf = Path(args.notes_file)
+            if not nf.is_file():
+                raise SystemExit(f"ERROR: --notes-file not found: {args.notes_file}")
+            file_notes = nf.read_text(encoding="utf-8").strip()
+            extra_notes = f"{extra_notes}\n\n{file_notes}".strip() if extra_notes.strip() else file_notes
+        open_epic_pr(client, args.bd_dir, args.epic, args.head, args.base, args.repo, extra_notes or None)
         return 0
 
     if args.action in ("pull", "sync"):

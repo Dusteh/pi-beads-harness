@@ -170,6 +170,14 @@ else
   prompt_git_creds
 fi
 
+# Refresh token check after interactive prompt and register pi-beads-harness in Forgejo
+GIT_TOKEN_VAL="$(grep -E '^GIT_TOKEN=' .env | tail -n 1 | cut -d= -f2- || true)"
+if [[ "$forgejo_installed" == "true" && -n "$GIT_TOKEN_VAL" && "$GIT_TOKEN_VAL" != "replace-with-forgejo-token" && -d "$SCRIPT_DIR/.git" ]]; then
+  echo ""
+  echo "4b. Syncing pi-beads-harness repository to Forgejo (for auditor/agent feedback tickets)..."
+  "$SCRIPT_DIR/sync-forgejo.sh" "$SCRIPT_DIR" || echo "  [WARN] Could not sync pi-beads-harness to Forgejo (run ./sync-forgejo.sh . later)." >&2
+fi
+
 echo ""
 echo "5. Building the ephemeral Pi agent container image..."
 docker compose --profile agent build

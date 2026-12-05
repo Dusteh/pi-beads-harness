@@ -6,7 +6,7 @@ usage() {
 Usage:
   bead-review start <bead-id>
   bead-review pass <bead-id> <repo-dir> <parent-branch> "<findings>"
-  bead-review hitl <bead-id> <repo-dir> <parent-branch> "<findings | Manual steps>"
+  bead-review hitl <bead-id> <repo-dir> <parent-branch> "<findings>" [--steps "<numbered manual test steps>"] [--attach <file> ...] [--force]
   bead-review fail <bead-id> <repo-dir> "<findings>" "<filed-bug-ids>"
 EOF
 }
@@ -25,6 +25,32 @@ sync_forgejo() {
   fi
 }
 
+detect_root_branch() {
+  local repo_dir="$1"
+  if [[ -n "${ROOT_BRANCH:-}" ]]; then
+    echo "$ROOT_BRANCH"
+    return 0
+  fi
+  local ref=""
+  ref="$(git -C "$repo_dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+  if [[ -z "$ref" ]] && git -C "$repo_dir" remote get-url origin >/dev/null 2>&1; then
+    git -C "$repo_dir" remote set-head origin --auto >/dev/null 2>&1 || true
+    ref="$(git -C "$repo_dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+  fi
+  if [[ -n "$ref" ]]; then
+    echo "${ref#origin/}"
+    return 0
+  fi
+  local cand
+  for cand in main base master trunk core; do
+    if git -C "$repo_dir" rev-parse --verify "origin/${cand}" >/dev/null 2>&1 || git -C "$repo_dir" rev-parse --verify "${cand}" >/dev/null 2>&1; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  echo "base"
+}
+
 case "$action" in
   start)
     if [[ $# -lt 1 ]]; then
@@ -38,20 +64,34 @@ case "$action" in
       exit 2
     fi
 
-    meta="$(bd show "$id" --json 2>/dev/null | python3 -c '
-import json, re, sys
-s = sys.stdin.read()
-i = s.find("[")
-if i == -1: sys.exit(1)
-items = json.loads(s[i:])
-if not items: sys.exit(1)
+    show_json="$(bd show "$id" --json 2>/dev/null || echo '[]')"
+    comments_json="$(bd comments "$id" --json 2>/dev/null || echo '[]')"
+    deps_up_json="$(bd dep list "$id" --direction=up --json 2>/dev/null || echo '[]')"
+    meta="$(SHOW_JSON="$show_json" COMMENTS_JSON="$comments_json" DEPS_UP_JSON="$deps_up_json" python3 -c '
+import json, os, re, sys
+def load_arr(raw):
+    i = raw.find("[")
+    if i == -1:
+        return []
+    try:
+        data = json.loads(raw[i:])
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+items = load_arr(os.environ.get("SHOW_JSON", ""))
+if not items:
+    sys.exit(1)
 item = items[0]
 desc = item.get("description") or ""
 repo = ""
 m = re.search(r"^Repo:\s*([A-Za-z0-9_.:/@-]+)", desc, re.MULTILINE)
-if m: repo = m.group(1).rstrip("/")
+if m:
+    repo = m.group(1).rstrip("/")
+
 parent = ""
-for c in reversed(item.get("comments") or []):
+comments = load_arr(os.environ.get("COMMENTS_JSON", "")) or (item.get("comments") or [])
+for c in reversed(comments):
     txt = c.get("text") or c.get("body") or ""
     mp = re.search(r"\bparent=([A-Za-z0-9_./-]+)", txt)
     if mp:
@@ -59,25 +99,84 @@ for c in reversed(item.get("comments") or []):
         break
 if not parent:
     mb = re.search(r"^Base branch:\s*([A-Za-z0-9_./-]+)", desc, re.MULTILINE)
-    if mb: parent = mb.group(1).strip()
+    if mb:
+        parent = mb.group(1).strip()
+if not parent and (item.get("issue_type") or "").lower() == "bug":
+    deps_up = load_arr(os.environ.get("DEPS_UP_JSON", ""))
+    for dep in deps_up:
+        dep_type = (dep.get("dependency_type") or "").lower()
+        if dep_type and dep_type != "blocks":
+            continue
+        if (dep.get("issue_type") or "").lower() == "epic":
+            continue
+        dep_labels = set(dep.get("labels") or [])
+        if (dep.get("status") or "").lower() != "closed" and dep.get("id") and "decomposed-parent" not in dep_labels:
+            parent = "bead/" + str(dep["id"])
+            break
 if not parent:
-    parent = "base"
+    bid = str(item.get("id") or "")
+    epic_id = str(item.get("parent") or "").strip()
+    if not epic_id and "." in bid:
+        epic_id = bid.split(".", 1)[0]
+    if epic_id:
+        parent = "epic/" + epic_id
 print(repo)
 print(parent)
 ')"
     repo_spec="$(sed -n '1p' <<< "$meta")"
     parent="$(sed -n '2p' <<< "$meta")"
-    repo_dir="./$(basename "${repo_spec%.git}")"
-
-    if [[ -d "${repo_dir}/.git" ]]; then
-      git -C "$repo_dir" fetch origin >/dev/null 2>&1 || true
+    repo_name="$(basename "${repo_spec%.git}")"
+    toplevel="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+    if [[ -n "$toplevel" && "$(basename "$toplevel")" == "$repo_name" ]]; then
+      repo_dir="$toplevel"
+      git -C "$repo_dir" fetch origin --prune >/dev/null 2>&1 || true
     else
-      if [[ "$repo_spec" == http://* || "$repo_spec" == https://* || "$repo_spec" == git@* ]]; then
-        clone_url="$repo_spec"
+      repo_dir="./${repo_name}"
+      if [[ -d "${repo_dir}/.git" ]]; then
+        git -C "$repo_dir" fetch origin --prune >/dev/null 2>&1 || true
       else
-        clone_url="${GIT_REMOTE_BASE:-http://forgejo:3000}/${repo_spec%.git}.git"
+        if [[ "$repo_spec" == http://* || "$repo_spec" == https://* || "$repo_spec" == git@* ]]; then
+          clone_url="$repo_spec"
+        else
+          clone_url="${GIT_REMOTE_BASE:-http://forgejo:3000}/${repo_spec%.git}.git"
+        fi
+        git clone -q "$clone_url" "$repo_dir"
       fi
-      git clone -q "$clone_url" "$repo_dir"
+    fi
+
+    if [[ -z "$parent" ]]; then
+      parent="$(detect_root_branch "$repo_dir")"
+    fi
+
+    is_decomposed_parent=false
+    if grep -qw "decomposed-parent" <<< "$labels"; then
+      is_decomposed_parent=true
+    fi
+
+    if [[ "$is_decomposed_parent" == "true" ]]; then
+      if git -C "$repo_dir" rev-parse --verify "origin/$parent" >/dev/null 2>&1; then
+        git -C "$repo_dir" checkout -B "$parent" "origin/$parent" >/dev/null
+      else
+        git -C "$repo_dir" checkout "$parent" >/dev/null
+      fi
+      echo "=== [bead-review] DECOMPOSED PARENT VALIDATION (children merged into $parent) ==="
+      echo "bead=$id repo=$repo_dir branch=$parent parent=$parent decomposed_parent=true"
+      echo ""
+      bd show "$id"
+      echo ""
+      bd comments "$id"
+      echo ""
+      if bead-verify "$id"; then
+        echo ""
+        echo "=== [bead-review] VERIFY PASSED (exit=0) ==="
+        echo "=== RECENT COMMITS ON $parent ==="
+        git -C "$repo_dir" log --oneline -n 10
+      else
+        vrc=$?
+        echo ""
+        echo "=== [bead-review] VERIFY FAILED (exit=$vrc) — FILE P0 BUG(S) BLOCKING $id ==="
+      fi
+      exit 0
     fi
 
     if git -C "$repo_dir" rev-parse --verify "origin/bead/$id" >/dev/null 2>&1; then
@@ -97,12 +196,16 @@ print(parent)
     bd comments "$id"
     echo ""
     if bead-verify "$id"; then
+      parent_ref="$parent"
+      if git -C "$repo_dir" rev-parse --verify "origin/$parent" >/dev/null 2>&1; then
+        parent_ref="origin/$parent"
+      fi
       echo ""
       echo "=== [bead-review] VERIFY PASSED (exit=0) ==="
-      echo "=== DIFF STAT ($parent...HEAD) ==="
-      git -C "$repo_dir" diff --stat "$parent...HEAD"
-      echo "=== DIFF ($parent...HEAD) ==="
-      git -C "$repo_dir" diff "$parent...HEAD" | head -n 400
+      echo "=== DIFF STAT ($parent_ref...HEAD) ==="
+      git -C "$repo_dir" diff --stat "$parent_ref...HEAD"
+      echo "=== DIFF ($parent_ref...HEAD) ==="
+      git -C "$repo_dir" diff "$parent_ref...HEAD" | head -n 400
     else
       vrc=$?
       echo ""
@@ -127,11 +230,51 @@ print(parent)
       exit 1
     fi
 
-    git -C "$repo" checkout "$parent"
+    labels="$(bd label list "$id" 2>/dev/null || true)"
     if git -C "$repo" remote get-url origin >/dev/null 2>&1; then
-      git -C "$repo" fetch origin "$parent" >/dev/null 2>&1 || true
-      git -C "$repo" merge --ff-only "origin/$parent" >/dev/null 2>&1 || true
+      git -C "$repo" fetch origin --prune >/dev/null 2>&1 || true
     fi
+    if git -C "$repo" rev-parse --verify "$parent" >/dev/null 2>&1; then
+      git -C "$repo" checkout "$parent"
+      if git -C "$repo" rev-parse --verify "origin/$parent" >/dev/null 2>&1; then
+        git -C "$repo" merge --ff-only "origin/$parent" >/dev/null 2>&1 || true
+      fi
+    elif git -C "$repo" rev-parse --verify "origin/$parent" >/dev/null 2>&1; then
+      git -C "$repo" checkout -B "$parent" "origin/$parent"
+    else
+      echo "ERROR: parent branch '$parent' not found in '$repo'" >&2
+      exit 1
+    fi
+
+    # Keep epic branch up-to-date with root branch before merging
+    if [[ "$parent" == epic/* ]]; then
+      root_branch="$(detect_root_branch "$repo")"
+      root_ref=""
+      if git -C "$repo" rev-parse --verify "origin/${root_branch}" >/dev/null 2>&1; then
+        root_ref="origin/${root_branch}"
+      elif git -C "$repo" rev-parse --verify "${root_branch}" >/dev/null 2>&1; then
+        root_ref="${root_branch}"
+      fi
+      if [[ -n "$root_ref" ]] && ! git -C "$repo" merge-base --is-ancestor "$root_ref" "$parent" >/dev/null 2>&1; then
+        if ! git -C "$repo" merge --no-edit "$root_ref" >/dev/null 2>&1; then
+          git -C "$repo" merge --abort >/dev/null 2>&1 || true
+          echo "ERROR: merge conflict syncing ${root_ref} into ${parent}" >&2
+          exit 1
+        fi
+      fi
+    fi
+
+    if grep -qw "decomposed-parent" <<< "$labels"; then
+      sha="$(git -C "$repo" rev-parse --short HEAD)"
+      bd comment "$id" "REVIEW PASSED (decomposed parent verified on $parent, commit=${sha}): $findings"
+      bd label remove "$id" needs-review || true
+      bd label remove "$id" decomposed-parent || true
+      bd close "$id"
+      sync_forgejo
+      echo "REVIEW PASSED: decomposed parent $id verified on $parent (commit=${sha}) and closed."
+      exit 0
+    fi
+
     git -C "$repo" merge --no-ff "bead/$id" -m "Merge bead/$id into $parent"
     sha="$(git -C "$repo" rev-parse --short HEAD)"
 
@@ -150,7 +293,7 @@ print(parent)
 
   hitl)
     if [[ $# -lt 4 ]]; then
-      echo "ERROR: bead-review hitl requires <bead-id> <repo-dir> <parent-branch> <findings_and_steps>" >&2
+      echo "ERROR: bead-review hitl requires <bead-id> <repo-dir> <parent-branch> <findings> [--steps <manual-steps>]" >&2
       usage >&2
       exit 2
     fi
@@ -158,17 +301,191 @@ print(parent)
     repo="$2"
     parent="$3"
     shift 3
-    details="$*"
+
+    findings_parts=()
+    manual_steps=""
+    force_hitl=false
+    attach_files=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --steps)
+          if [[ $# -lt 2 ]]; then
+            echo "ERROR: --steps requires an argument" >&2
+            exit 2
+          fi
+          manual_steps="$2"
+          shift 2
+          ;;
+        --attach)
+          if [[ $# -lt 2 ]]; then
+            echo "ERROR: --attach requires a file path" >&2
+            exit 2
+          fi
+          attach_files+=("$2")
+          shift 2
+          ;;
+        --force)
+          force_hitl=true
+          shift
+          ;;
+        *)
+          findings_parts+=("$1")
+          shift
+          ;;
+      esac
+    done
+    details="${findings_parts[*]:-}"
+
+    for af in "${attach_files[@]}"; do
+      if [[ ! -f "$af" ]]; then
+        echo "ERROR: --attach file not found: $af" >&2
+        exit 2
+      fi
+    done
 
     sha="unknown"
     if [[ -d "$repo/.git" ]]; then
       sha="$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     fi
 
-    bd comment "$id" "READY FOR MANUAL TEST (HITL): branch=bead/$id parent=$parent commit=${sha} | $details"
+    bead_json="$(bd show "$id" --json 2>/dev/null || true)"
+    if [[ "$force_hitl" != "true" ]] && [[ "$details" != *"MISSING TOOLING"* ]]; then
+      if BEAD_JSON="$bead_json" python3 -c '
+import json, os, re, sys
+raw = os.environ.get("BEAD_JSON", "")
+i = raw.find("[")
+if i == -1:
+    sys.exit(1)
+items = json.loads(raw[i:])
+desc = (items[0].get("description") or "") if items else ""
+m = re.search(r"^Manual test \(HITL\):\s*(.+)$", desc, re.MULTILINE)
+if m and re.match(r"^(none|n/a)(\b|\s|\(|$)", m.group(1).strip(), re.IGNORECASE):
+    sys.exit(0)
+sys.exit(1)
+'; then
+        echo "PROTOCOL VIOLATION: $id declares 'Manual test (HITL): none'. Use 'bead-review pass' or 'bead-review fail' instead (or pass --force to override)." >&2
+        exit 2
+      fi
+    fi
+
+    attach_names=""
+    if [[ ${#attach_files[@]} -gt 0 ]]; then
+      for af in "${attach_files[@]}"; do
+        attach_names+="$(basename "$af")"$'\n'
+      done
+    fi
+
+    comment_body="$(BEAD_JSON="$bead_json" ATTACH_NAMES="$attach_names" python3 - "$id" "$parent" "$sha" "$details" "$manual_steps" <<'PY'
+import json, os, re, sys
+
+bid, parent, sha, details, explicit_steps = sys.argv[1:6]
+raw_json = os.environ.get("BEAD_JSON", "")
+
+def escape_html_outside_code(text: str) -> str:
+    parts = re.split(r"(`[^`]*`)", text)
+    out = []
+    for idx, part in enumerate(parts):
+        if idx % 2 == 1:
+            out.append(part)
+        else:
+            out.append(part.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+    return "".join(out)
+
+repo_slug = ""
+desc_steps = ""
+i = raw_json.find("[")
+if i != -1:
+    try:
+        items = json.loads(raw_json[i:])
+        desc = (items[0].get("description") or "") if items else ""
+        m = re.search(r"^Repo:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", desc, re.MULTILINE)
+        if m:
+            repo_slug = m.group(1).removesuffix(".git")
+        # Extract multi-line "Manual test (HITL):" block from bead description as fallback
+        mh = re.search(
+            r"^Manual test \(HITL\):\s*(.+?)(?=\n[A-Z][A-Za-z0-9 ()/_-]*:\s|\Z)",
+            desc,
+            re.MULTILINE | re.DOTALL,
+        )
+        if mh:
+            cand = mh.group(1).strip()
+            if not re.match(r"^(none|n/a)(\b|\s|\(|$)", cand, re.IGNORECASE):
+                desc_steps = cand
+    except Exception:
+        pass
+
+findings = details.strip()
+steps = explicit_steps.strip()
+
+# Support legacy "Review findings: ... | Manual steps: ..." single-string format
+if not steps:
+    ms = re.search(r"\|\s*Manual steps:\s*(.+)$", findings, re.IGNORECASE | re.DOTALL)
+    if ms:
+        steps = ms.group(1).strip()
+        findings = findings[: ms.start()].strip()
+
+findings = re.sub(r"^Review findings:\s*", "", findings, flags=re.IGNORECASE).strip()
+
+# Normalize literal "\n" sequences passed from shell arguments
+findings = escape_html_outside_code(findings.replace("\\n", "\n"))
+steps = (steps or desc_steps).replace("\\n", "\n").strip()
+
+compare_part = f" — [Compare diff](/{repo_slug}/compare/{parent}...bead/{bid})" if repo_slug else ""
+
+lines = [
+    "### Manual Test Required (HITL)",
+    "",
+    f"**Branch:** `bead/{bid}` (`parent={parent}`, `commit={sha}`){compare_part}",
+    "",
+    "#### Review Findings",
+    findings or "Automated `Verify` checks passed; awaiting manual verification.",
+    "",
+    "#### How to Test",
+    "1. Checkout the branch locally:",
+    "   ```bash",
+    f"   git fetch origin && git checkout bead/{bid}",
+    "   ```",
+]
+
+if steps:
+    step_lines = [escape_html_outside_code(ln.rstrip()) for ln in steps.splitlines() if ln.strip()]
+    if len(step_lines) == 1 and not re.match(r"^(\d+[.)]|[-*])\s+", step_lines[0]):
+        lines.append(f"2. {step_lines[0]}")
+    else:
+        lines.append("2. Run the manual verification steps:")
+        for ln in step_lines:
+            cleaned = re.sub(r"^(\d+[.)]|[-*])\s+", "", ln.strip())
+            lines.append(f"   - {cleaned}")
+else:
+    lines.append("2. Verify the behavior described in the ticket above and confirm no regressions.")
+
+attach_list = [ln.strip() for ln in os.environ.get("ATTACH_NAMES", "").splitlines() if ln.strip()]
+if attach_list:
+    lines.extend(["", "#### Attached Test Fixtures (download from this Forgejo issue)"])
+    for name in attach_list:
+        lines.append(f"- `{name}`")
+
+lines.extend([
+    "",
+    "#### How to Resolve (comment on this issue)",
+    f"- `/hitl pass [notes]` — merge `bead/{bid}` into `{parent}` and close",
+    f"- `/hitl fail <what failed>` — file a P0 bug blocking `{bid}`",
+    "- `/hitl retry [guidance]` — return to ready build queue",
+    "- `/hitl review [notes]` — return to `needs-review`",
+    "- `/hitl decompose [notes]` — hand off to planner (`needs-decompose`)",
+])
+
+print("\n".join(lines))
+PY
+)"
+
+    bd comment "$id" "$comment_body"
     bd label remove "$id" needs-review || true
     bd label add "$id" needs-hitl
     sync_forgejo
+    if [[ ${#attach_files[@]} -gt 0 ]] && command -v forgejo-sync >/dev/null 2>&1; then
+      forgejo-sync attach --bead "$id" "${attach_files[@]}" || echo "WARNING: failed to attach fixture(s) to Forgejo issue for $id" >&2
+    fi
     echo "READY FOR MANUAL TEST (HITL): $id (commit=${sha})."
     ;;
 
@@ -182,6 +499,36 @@ print(parent)
     repo="$2"
     findings="$3"
     bug_ids="$4"
+
+    # Validate every cited bug ID exists in bd and is linked as a blocker of <id>
+    read -ra bug_id_arr <<< "${bug_ids//,/ }"
+    if [[ ${#bug_id_arr[@]} -eq 0 ]]; then
+      echo "ERROR: bead-review fail requires at least one filed P0 bug ID." >&2
+      exit 2
+    fi
+    for bid in "${bug_id_arr[@]}"; do
+      [[ -z "$bid" ]] && continue
+      if ! bd show "$bid" --json >/dev/null 2>&1; then
+        echo "ERROR: cited bug ID '$bid' does not exist in bd." >&2
+        exit 2
+      fi
+      bid_deps_up="$(bd dep list "$bid" --direction=up --json 2>/dev/null || echo '[]')"
+      if ! DEPS_UP_JSON="$bid_deps_up" python3 -c '
+import json, os, sys
+raw = os.environ.get("DEPS_UP_JSON", "")
+i = raw.find("[")
+items = json.loads(raw[i:]) if i != -1 else []
+target = sys.argv[1]
+ok = any(
+    str(x.get("id") or "") == target and (x.get("dependency_type") or "blocks").lower() == "blocks"
+    for x in items
+)
+sys.exit(0 if ok else 1)
+' "$id"; then
+        echo "ERROR: cited bug ID '$bid' is not linked as a blocker of '$id' (run: bd dep add $id $bid)." >&2
+        exit 2
+      fi
+    done
 
     sha="unknown"
     if [[ -d "$repo/.git" ]]; then

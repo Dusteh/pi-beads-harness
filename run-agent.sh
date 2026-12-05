@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 BEADS_DB_ARG=""
 BEADS_PREFIX_ARG=""
+BEAD_ID_ARG=""
 EXTRA_CMD=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -16,8 +17,12 @@ while [[ $# -gt 0 ]]; do
       BEADS_PREFIX_ARG="$2"
       shift 2
       ;;
+    --bead)
+      BEAD_ID_ARG="$2"
+      shift 2
+      ;;
     -h|--help)
-      echo "Usage: $0 [--db <beads-db>] [--prefix <issue-prefix>] [-- <pi args...>]"
+      echo "Usage: $0 [--db <beads-db>] [--prefix <issue-prefix>] [--bead <bead-id>] [-- <pi args...>]"
       exit 0
       ;;
     --)
@@ -33,12 +38,35 @@ while [[ $# -gt 0 ]]; do
 done
 
 cd "$SCRIPT_DIR"
-env_args=()
-[[ -n "$BEADS_DB_ARG" ]] && env_args+=(-e "BEADS_DB=${BEADS_DB_ARG}")
-[[ -n "$BEADS_PREFIX_ARG" ]] && env_args+=(-e "BEADS_PREFIX=${BEADS_PREFIX_ARG}")
+mkdir -p "$SCRIPT_DIR/logs/sessions"
+chmod 775 "$SCRIPT_DIR/logs/sessions" 2>/dev/null || true
+run_args=()
+[[ -n "$BEADS_DB_ARG" ]] && run_args+=(-e "BEADS_DB=${BEADS_DB_ARG}")
+[[ -n "$BEADS_PREFIX_ARG" ]] && run_args+=(-e "BEADS_PREFIX=${BEADS_PREFIX_ARG}")
+[[ -n "$BEAD_ID_ARG" ]] && run_args+=(-e "BEAD_ID=${BEAD_ID_ARG}")
+
+# Forward terminal capabilities for bracketed paste & OSC 52 clipboard support
+term_val="${TERM:-xterm-256color}"
+[[ "$term_val" == "dumb" ]] && term_val="xterm-256color"
+run_args+=(-e "TERM=${term_val}" -e "COLORTERM=${COLORTERM:-truecolor}")
+
+# Mount host Wayland/X11 clipboard socket for interactive sessions only
+runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if [[ -n "${WAYLAND_DISPLAY:-}" && -S "${runtime_dir}/${WAYLAND_DISPLAY}" ]]; then
+  run_args+=(
+    -e "XDG_RUNTIME_DIR=/tmp/wayland"
+    -e "WAYLAND_DISPLAY=${WAYLAND_DISPLAY}"
+    -v "${runtime_dir}/${WAYLAND_DISPLAY}:/tmp/wayland/${WAYLAND_DISPLAY}"
+  )
+elif [[ -n "${DISPLAY:-}" && -d /tmp/.X11-unix ]]; then
+  run_args+=(
+    -e "DISPLAY=${DISPLAY}"
+    -v "/tmp/.X11-unix:/tmp/.X11-unix:ro"
+  )
+fi
 
 if [[ ${#EXTRA_CMD[@]} -gt 0 ]]; then
-  exec docker compose run --rm "${env_args[@]}" agent "${EXTRA_CMD[@]}"
+  exec docker compose run --rm "${run_args[@]}" agent "${EXTRA_CMD[@]}"
 else
-  exec docker compose run --rm "${env_args[@]}" agent
+  exec docker compose run --rm "${run_args[@]}" agent
 fi

@@ -27,4 +27,16 @@ if [[ -z "$verify_cmd" ]]; then
 fi
 
 echo "=== [bead-verify] $id: $verify_cmd ==="
+if [[ "$verify_cmd" == *gradle* ]]; then
+  out_log="$(mktemp)"
+  trap 'rm -f "$out_log"' EXIT
+  set +e
+  bash -lc "$verify_cmd" 2>&1 | tee "$out_log"
+  rc="${PIPESTATUS[0]}"
+  set -e
+  if [[ "$rc" -eq 0 ]] && grep -qE 'Task :.*test UP-TO-DATE' "$out_log"; then
+    echo "WARNING: [bead-verify] Gradle reported test task UP-TO-DATE (tests may not have executed). Add --rerun-tasks or cleanTest to Verify:." >&2
+  fi
+  exit "$rc"
+fi
 bash -lc "$verify_cmd"
