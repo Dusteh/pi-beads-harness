@@ -46,6 +46,7 @@ MAX_CCN="${QUALITY_MAX_CCN:-15}"
 MAX_FUNC_LEN="${QUALITY_MAX_FUNC_LEN:-80}"
 MAX_PARAMS="${QUALITY_MAX_PARAMS:-6}"
 MAX_DUP_PCT="${QUALITY_MAX_DUP_PCT:-5}"
+TEST_REGEX="${QUALITY_TEST_REGEX:-(^|/)tests?/|\.test\.|\.spec\.|Test\.java$|(^|/)test_[^/]*\.py$|_test\.go$}"
 
 if [[ "$all_mode" -eq 0 && -z "$base_ref" ]]; then
   ref="$(git -C "$repo_dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
@@ -83,6 +84,8 @@ fi
 touched_files=()
 py_files=()
 sh_files=()
+src_files=()
+test_files=()
 while IFS= read -r rel; do
   [[ -z "$rel" ]] && continue
   full="${repo_dir}/${rel}"
@@ -94,6 +97,11 @@ while IFS= read -r rel; do
       ;;
   esac
   touched_files+=("$full")
+  if [[ "$rel" =~ $TEST_REGEX ]]; then
+    test_files+=("$full")
+  else
+    src_files+=("$full")
+  fi
   case "$rel" in
     *.py) py_files+=("$full") ;;
     *.sh) sh_files+=("$full") ;;
@@ -128,15 +136,27 @@ fi
 # 2. Lizard complexity / length / parameter check
 echo ""
 echo "--- 2. Lizard Complexity Check (CCN <= ${MAX_CCN}, len <= ${MAX_FUNC_LEN}, params <= ${MAX_PARAMS}) ---"
-if command -v lizard >/dev/null 2>&1; then
-  if lizard -C "$MAX_CCN" -L "$MAX_FUNC_LEN" -a "$MAX_PARAMS" -w "${touched_files[@]}"; then
-    echo "  PASS"
-  else
-    echo "  FAIL: lizard reported complexity/length/parameter threshold violation(s)"
-    failures=$((failures + 1))
-  fi
-else
+if ! command -v lizard >/dev/null 2>&1; then
   echo "  SKIP: lizard not installed"
+elif [[ ${#src_files[@]} -eq 0 ]]; then
+  echo "  PASS (no source files touched)"
+elif lizard -C "$MAX_CCN" -L "$MAX_FUNC_LEN" -a "$MAX_PARAMS" -w "${src_files[@]}"; then
+  echo "  PASS"
+else
+  echo "  FAIL: lizard reported complexity/length/parameter threshold violation(s)"
+  failures=$((failures + 1))
+fi
+
+echo ""
+echo "--- 2b. Lizard (test files, non-blocking) ---"
+if ! command -v lizard >/dev/null 2>&1; then
+  echo "  SKIP: lizard not installed"
+elif [[ ${#test_files[@]} -eq 0 ]]; then
+  echo "  PASS (no test files touched)"
+elif lizard -C "$MAX_CCN" -L "$MAX_FUNC_LEN" -a "$MAX_PARAMS" -w "${test_files[@]}"; then
+  echo "  PASS"
+else
+  echo "  WARN: lizard reported violation(s) in test files (non-blocking)"
 fi
 
 # 3. jscpd copy-paste duplication check

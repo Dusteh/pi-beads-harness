@@ -81,5 +81,52 @@ class BeadQualityAllModeTest(unittest.TestCase):
         self.assertIn("mode=all", r.stdout)
 
 
+LONG_FN = "function f() {\n" + "".join(f"  console.log({i});\n" for i in range(100)) + "}\n"
+
+
+class BeadQualityTestFileLizardTest(unittest.TestCase):
+    def make_repo(self, rel):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = tmp.name
+        git(repo, "init", "-q")
+        git(repo, "config", "user.email", "t@example.com")
+        git(repo, "config", "user.name", "t")
+        path = os.path.join(repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(LONG_FN)
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", "init")
+        return repo
+
+    def run_all(self, repo, **env):
+        return subprocess.run(
+            ["bash", SCRIPT, "--all", repo],
+            capture_output=True,
+            text=True,
+            env={**os.environ, **env},
+        )
+
+    def test_test_file_violation_is_warning_only(self):
+        r = self.run_all(self.make_repo("src/foo.test.ts"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("2b. Lizard (test files, non-blocking)", r.stdout)
+        self.assertIn("WARN", r.stdout)
+
+    def test_source_file_violation_fails(self):
+        r = self.run_all(self.make_repo("src/foo.ts"))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_regex_override_changes_classification(self):
+        repo = self.make_repo("src/foo.ts")
+        r = self.run_all(repo, QUALITY_TEST_REGEX=r"foo\.ts$")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("WARN", r.stdout)
+        repo2 = self.make_repo("src/foo.test.ts")
+        r2 = self.run_all(repo2, QUALITY_TEST_REGEX=r"nomatch$")
+        self.assertEqual(r2.returncode, 1, r2.stdout + r2.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
