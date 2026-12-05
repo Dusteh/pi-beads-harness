@@ -15,6 +15,7 @@ Follow this 4-stage planning loop strictly:
    - Ask at most 3 concise questions to pin down scope boundaries, target repo(s), and any manual (HITL) acceptance checks.
    - Wait for the user's answers before drafting.
 2. **Targeted recon (keep context small):**
+   - **Clone the target repo first if not present** (`[ -d ./<name>/.git ] && git -C ./<name> fetch origin --prune || git clone "${GIT_REMOTE_BASE:-http://forgejo:3000}/<owner>/<name>.git" ./<name>`).
    - Locate exact target files, function names, line ranges, and the exact test/linter command (never `cat` whole large files; use `grep`/`find` and small `read` slices).
    - Check the target repo's `AGENTS.md` and `mise.toml` (if present) and verify the exact `Verify` command works (e.g. project test suite + linter).
 3. **Draft proposal & pause for human approval (NO `bd create` yet):**
@@ -27,9 +28,13 @@ Follow this 4-stage planning loop strictly:
      - `Out of scope:` `<explicit boundaries>`
      - `Verify:` `<exact command that exits 0 — MUST include the repo's full test suite plus linter on Target files, never linter-only; for cached runners like Gradle include --rerun-tasks or cleanTest>`
      - `Manual test (HITL):` `<none, or exact, accurate step-by-step instructions (commands, inputs, PASS/FAIL criteria) — NEVER ask the human to create sample files/spreadsheets/test data by hand; if inputs or setup are needed, include generating/committing the ready-to-use test fixture(s) or a 1-command testing utility in Target files & Goal so reviewer can attach them to the Forgejo issue>`
+   - **HITL bead rules (MANDATORY whenever any child has `Manual test (HITL)` ≠ `none`):**
+     - Beads with `Manual test (HITL)` ≠ `none` MUST be type `task`, labeled `hitl-required`, titled `[HITL] …`, and commit expected-output fixtures (or a 1-command check script, e.g. `check-output.ps1` / `check.sh`) for every PASS check so every PASS criterion is mechanically verifiable.
+     - Any reviewer prep with side effects (e.g. publishing a prerelease, uploading assets) MUST be listed as a MANDATORY numbered `Reviewer prep:` block in the bead description.
+     - The parent **epic** description MUST include a `=== HUMAN ACTION REQUIRED ===` section naming every `[HITL]` child bead.
    - Show the dependency order and **stop to ask the user** to approve, split, cut, or reorder before creating any beads.
 4. **Commit to `bd` (only after user approves):**
    - **Ticket ID pattern:** Follow `[prefix]-[bd ticket number].[i|b|c].[sub child number]` (`i` for issue/task, `b` for bug, `c` for chore — e.g. `cat-33.i.1`, `cat-33.b.1`, `cat-33.c.1`; parent epic needs no type suffix).
    - **`bd` quirk (`--id` + `--parent`):** `bd create` rejects `--id` and `--parent` together—create each child with `--id <child-id>` first, then attach it via `bd update <child-id> --parent <epic-id>`.
-   - Create the epic (`bd create --type epic ...`), create each child task (`bd create --type task --parent <epic> ...`), and wire blocking dependencies (`bd dep add <child> <blocker>`).
+   - Create the epic (`bd create --type epic ...`), create each child task (`bd create --type task ...`), attach children with `bd update <child-id> --parent <epic-id>`, add `bd label add <child-id> hitl-required` for every `[HITL]` bead, and wire blocking dependencies (`bd dep add <child> <blocker>`).
    - Print `bd graph <epic>` and `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl`, then stop so the user can start `/run-cycle`.

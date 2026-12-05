@@ -42,4 +42,4 @@ Coordinate **one single-phase cycle** using your subagents. Run **at most ONE su
 5. **Sync, report & stop:**
    - If `forgejo-sync` is installed, run `forgejo-sync push` so Forgejo's Issues tab reflects the updated statuses/labels and commit links.
    - Report the single-phase outcome (`READY FOR REVIEW`, `REVIEW PASSED & CLOSED`, `READY FOR MANUAL TEST (HITL)`, or `REVIEW FAILED + P0 defect IDs`).
-   - Show the current queue (`bd list --label needs-hitl`, ready bugs, `needs-review`, ready tasks) and **stop**.
+   - Show the current queue (`bd list --label needs-hitl`, upcoming HITL via `bd list --label hitl-required --status open` plus any open bead whose `Manual test (HITL):` is not `none`/`n/a`, ready bugs, `needs-review`, ready tasks, ready chores) and **stop**.

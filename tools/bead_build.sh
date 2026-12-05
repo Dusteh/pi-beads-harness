@@ -164,19 +164,29 @@ ensure_repo() {
   local repo_dir
   repo_dir="$(basename "${repo_spec%.git}")"
 
-  # Guard against nested clones when cwd is already inside the target git repo
+  # Guard against running from inside the target repo (cannot wipe/reclone cwd)
   local toplevel=""
   toplevel="$(git rev-parse --show-toplevel 2>/dev/null || true)"
   if [[ -n "$toplevel" && "$(basename "$toplevel")" == "$repo_dir" ]]; then
-    git -C "$toplevel" fetch origin --prune >/dev/null 2>&1 || true
-    echo "$toplevel"
-    return 0
+    echo "ERROR: bead-build start must run from the workspace root (not inside ${toplevel}) so it can wipe and reclone ./${repo_dir}." >&2
+    exit 2
   fi
 
-  if [[ -d "./${repo_dir}/.git" ]]; then
-    git -C "./${repo_dir}" fetch origin --prune >/dev/null 2>&1 || true
-  elif [[ -n "$clone_url" ]]; then
+  if [[ -z "$repo_dir" || "$repo_dir" == "." || "$repo_dir" == ".." || "$repo_dir" == "/" ]]; then
+    echo "ERROR: invalid repo directory '${repo_dir}' from '${repo_spec}'" >&2
+    exit 1
+  fi
+
+  if [[ -n "$clone_url" ]]; then
+    if [[ -e "./${repo_dir}" ]]; then
+      rm -rf "./${repo_dir}"
+    fi
     git clone -q "$clone_url" "./${repo_dir}"
+    if command -v mise >/dev/null 2>&1 && { [[ -f "./${repo_dir}/mise.toml" ]] || [[ -f "./${repo_dir}/.mise.toml" ]] || [[ -f "./${repo_dir}/.tool-versions" ]]; }; then
+      mise trust "./${repo_dir}" >/dev/null 2>&1 || true
+    fi
+  elif [[ -d "./${repo_dir}/.git" ]]; then
+    git -C "./${repo_dir}" fetch origin --prune >/dev/null 2>&1 || true
   else
     echo "ERROR: cannot resolve repo '$repo_spec'" >&2
     exit 1

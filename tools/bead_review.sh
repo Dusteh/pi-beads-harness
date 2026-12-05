@@ -166,7 +166,7 @@ print(parent)
       echo ""
       bd comments "$id"
       echo ""
-      if bead-verify "$id"; then
+      if bead-verify "$id" --repo-dir "$repo_dir"; then
         echo ""
         echo "=== [bead-review] VERIFY PASSED (exit=0) ==="
         echo "=== RECENT COMMITS ON $parent ==="
@@ -195,7 +195,7 @@ print(parent)
     echo ""
     bd comments "$id"
     echo ""
-    if bead-verify "$id"; then
+    if bead-verify "$id" --repo-dir "$repo_dir"; then
       parent_ref="$parent"
       if git -C "$repo_dir" rev-parse --verify "origin/$parent" >/dev/null 2>&1; then
         parent_ref="origin/$parent"
@@ -343,6 +343,50 @@ print(parent)
       fi
     done
 
+    # Auto-zip fixtures when multiple files or Forgejo-disallowed extensions (e.g. .ps1, .sh) are attached
+    upload_files=()
+    attach_display=""
+    TMP_ZIP_DIR=""
+    cleanup_hitl_zip() {
+      if [[ -n "${TMP_ZIP_DIR:-}" && -d "$TMP_ZIP_DIR" ]]; then
+        rm -rf "$TMP_ZIP_DIR"
+      fi
+    }
+    trap cleanup_hitl_zip EXIT
+
+    if [[ ${#attach_files[@]} -gt 0 ]]; then
+      needs_zip=false
+      if [[ ${#attach_files[@]} -gt 1 ]]; then
+        needs_zip=true
+      else
+        ext="${attach_files[0]##*.}"
+        ext="${ext,,}"
+        case "$ext" in
+          zip|gz|xlsx|csv|json|txt|md|pdf|png|jpg|jpeg|gif|svg|log) ;;
+          *) needs_zip=true ;;
+        esac
+      fi
+
+      if [[ "$needs_zip" == "true" ]]; then
+        TMP_ZIP_DIR="$(mktemp -d)"
+        zip_path="${TMP_ZIP_DIR}/${id}-hitl-fixtures.zip"
+        python3 - "$zip_path" "${attach_files[@]}" <<'PY'
+import pathlib, sys, zipfile
+zip_path = pathlib.Path(sys.argv[1])
+with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    for raw in sys.argv[2:]:
+        p = pathlib.Path(raw)
+        zf.write(p, arcname=p.name)
+PY
+        upload_files=("$zip_path")
+        inner_names="$(python3 -c 'import pathlib, sys; print(", ".join(pathlib.Path(x).name for x in sys.argv[1:]))' "${attach_files[@]}")"
+        attach_display="$(basename "$zip_path") (contains: ${inner_names})"
+      else
+        upload_files=("${attach_files[@]}")
+        attach_display="$(basename "${attach_files[0]}")"
+      fi
+    fi
+
     sha="unknown"
     if [[ -d "$repo/.git" ]]; then
       sha="$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -368,12 +412,7 @@ sys.exit(1)
       fi
     fi
 
-    attach_names=""
-    if [[ ${#attach_files[@]} -gt 0 ]]; then
-      for af in "${attach_files[@]}"; do
-        attach_names+="$(basename "$af")"$'\n'
-      done
-    fi
+    attach_names="$attach_display"
 
     comment_body="$(BEAD_JSON="$bead_json" ATTACH_NAMES="$attach_names" python3 - "$id" "$parent" "$sha" "$details" "$manual_steps" <<'PY'
 import json, os, re, sys
@@ -479,13 +518,19 @@ print("\n".join(lines))
 PY
 )"
 
+    # Upload attachments BEFORE finalizing HITL comment so failed uploads fail loudly
+    if [[ ${#upload_files[@]} -gt 0 ]]; then
+      if ! command -v forgejo-sync >/dev/null 2>&1; then
+        echo "ERROR: forgejo-sync not found; cannot upload --attach fixture(s) for $id" >&2
+        exit 1
+      fi
+      forgejo-sync attach --bead "$id" "${upload_files[@]}"
+    fi
+
     bd comment "$id" "$comment_body"
     bd label remove "$id" needs-review || true
     bd label add "$id" needs-hitl
     sync_forgejo
-    if [[ ${#attach_files[@]} -gt 0 ]] && command -v forgejo-sync >/dev/null 2>&1; then
-      forgejo-sync attach --bead "$id" "${attach_files[@]}" || echo "WARNING: failed to attach fixture(s) to Forgejo issue for $id" >&2
-    fi
     echo "READY FOR MANUAL TEST (HITL): $id (commit=${sha})."
     ;;
 
