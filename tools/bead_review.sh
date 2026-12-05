@@ -255,7 +255,10 @@ print(parent)
       elif git -C "$repo" rev-parse --verify "${root_branch}" >/dev/null 2>&1; then
         root_ref="${root_branch}"
       fi
-      if [[ -n "$root_ref" ]] && ! git -C "$repo" merge-base --is-ancestor "$root_ref" "$parent" >/dev/null 2>&1; then
+      # Skip sync when bead/<id> already contains root: the bead merge brings it in.
+      if [[ -n "$root_ref" ]] \
+        && ! git -C "$repo" merge-base --is-ancestor "$root_ref" "$parent" >/dev/null 2>&1 \
+        && ! git -C "$repo" merge-base --is-ancestor "$root_ref" "bead/$id" >/dev/null 2>&1; then
         if ! git -C "$repo" merge --no-edit "$root_ref" >/dev/null 2>&1; then
           git -C "$repo" merge --abort >/dev/null 2>&1 || true
           echo "ERROR: merge conflict syncing ${root_ref} into ${parent}" >&2

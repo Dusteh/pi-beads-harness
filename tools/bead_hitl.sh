@@ -269,7 +269,11 @@ case "$action" in
       elif git -C "$repo_dir" rev-parse --verify "${root_branch}" >/dev/null 2>&1; then
         root_ref="${root_branch}"
       fi
-      if [[ -n "$root_ref" ]] && ! git -C "$repo_dir" merge-base --is-ancestor "$root_ref" "$parent_branch" >/dev/null 2>&1; then
+      # Skip sync when bead/<id> already contains root: the bead merge brings it in.
+      if [[ -n "$root_ref" ]] \
+        && ! git -C "$repo_dir" merge-base --is-ancestor "$root_ref" "$parent_branch" >/dev/null 2>&1 \
+        && ! git -C "$repo_dir" merge-base --is-ancestor "$root_ref" "bead/$id" >/dev/null 2>&1 \
+        && ! git -C "$repo_dir" merge-base --is-ancestor "$root_ref" "origin/bead/$id" >/dev/null 2>&1; then
         if ! git -C "$repo_dir" merge --no-edit "$root_ref" >/dev/null 2>&1; then
           git -C "$repo_dir" merge --abort >/dev/null 2>&1 || true
           bd comment "$id" "HITL PASS BLOCKED (merge conflict syncing ${root_ref} into ${parent_branch}): resolve conflicts on ${parent_branch} before merging bead/$id.${marker}"
