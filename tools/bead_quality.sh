@@ -54,6 +54,11 @@ if [[ -z "$base_ref" ]]; then
   exit 2
 fi
 
+if ! diff_out="$(git -C "$repo_dir" diff --name-only "${base_ref}...HEAD")"; then
+  echo "ERROR: git diff failed for ${base_ref}...HEAD" >&2
+  exit 2
+fi
+
 touched_files=()
 py_files=()
 sh_files=()
@@ -72,7 +77,7 @@ while IFS= read -r rel; do
     *.py) py_files+=("$full") ;;
     *.sh) sh_files+=("$full") ;;
   esac
-done < <(git -C "$repo_dir" diff --name-only "${base_ref}...HEAD")
+done <<< "$diff_out"
 
 echo "=== [bead-quality] repo=${repo_dir} base=${base_ref} touched=${#touched_files[@]} file(s) ==="
 if [[ ${#touched_files[@]} -eq 0 ]]; then
