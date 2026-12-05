@@ -51,6 +51,7 @@ LABEL_COLORS = {
     "in-progress": "#1d76db",
     "needs-review": "#fbca04",
     "needs-hitl": "#e99695",
+    "hitl-required": "#d93f0b",
     "needs-plan": "#c5def5",
     "needs-decompose": "#f9d0c4",
     "decomposed-once": "#d4c5f9",
@@ -680,7 +681,7 @@ def main() -> int:
     parser.add_argument("--notes-file", help="Path to a markdown file whose contents are appended to the PR description (for action=pr)")
     parser.add_argument("--url", help="Forgejo base URL (default: GIT_REMOTE_BASE or 127.0.0.1:3030)")
     parser.add_argument("--token", help="Forgejo API token (default: GIT_TOKEN or .env)")
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
 
     url, token = resolve_config(args)
     client = ForgejoClient(url, token)

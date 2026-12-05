@@ -28,8 +28,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh \
     && chmod +x /usr/local/bin/mise
 
-# Install Pi coding agent, Beads (bd), and ast-grep CLI globally
-RUN npm install -g @earendil-works/pi-coding-agent @beads/bd @ast-grep/cli
+# Install Pi coding agent, Beads (bd), ast-grep CLI, and jscpd (duplication detector) globally
+RUN npm install -g @earendil-works/pi-coding-agent @beads/bd @ast-grep/cli jscpd
+
+# Install deterministic code-quality analyzers (lizard complexity + ruff Python lint/complexity)
+RUN pip3 install --no-cache-dir --break-system-packages lizard ruff
 
 # Install Lua Language Server (lua-language-server) for pi-lsp-extension
 ARG TARGETARCH=amd64
@@ -61,13 +64,14 @@ COPY tools/bead_build.sh /usr/local/bin/bead-build
 COPY tools/bead_verify.sh /usr/local/bin/bead-verify
 COPY tools/bead_hitl.sh /usr/local/bin/bead-hitl
 COPY tools/hitl_output_check.py /usr/local/bin/hitl-output-check
-RUN chmod +x /usr/local/bin/hitl-output-check /usr/local/bin/entrypoint.sh /usr/local/bin/forgejo-sync /usr/local/bin/bead-review /usr/local/bin/bead-build /usr/local/bin/bead-verify /usr/local/bin/bead-hitl
+COPY tools/bead_quality.sh /usr/local/bin/bead-quality
+RUN chmod +x /usr/local/bin/hitl-output-check /usr/local/bin/entrypoint.sh /usr/local/bin/forgejo-sync /usr/local/bin/bead-review /usr/local/bin/bead-build /usr/local/bin/bead-verify /usr/local/bin/bead-hitl /usr/local/bin/bead-quality
 
 USER agent
 WORKDIR /home/agent/work
 
 # Verify all required CLIs work as the non-root agent user (fail build if any missing)
-RUN for cmd in pi bd mise bead-review bead-build bead-verify bead-hitl hitl-output-check forgejo-sync lua-language-server lua5.1 luacheck ast-grep rg fd jq shellcheck git; do \
+RUN for cmd in pi bd mise bead-review bead-build bead-verify bead-hitl hitl-output-check bead-quality forgejo-sync lizard ruff jscpd lua-language-server lua5.1 luacheck ast-grep rg fd jq shellcheck git; do \
       command -v "$cmd" >/dev/null || { echo "MISSING: $cmd" >&2; exit 1; }; \
     done \
     && bd --version && mise --version && lua-language-server --version

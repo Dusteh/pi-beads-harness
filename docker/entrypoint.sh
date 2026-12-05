@@ -57,11 +57,14 @@ EOF
   fi
 fi
 
-# Bead-driven auto-clone: if BEAD_ID is set, read Repo: from the bead and clone it before Pi starts
+# Bead/repo-driven auto-clone: resolve Repo: from BEAD_ID, REPO env, or the active bd database before Pi starts
 HARNESS_PROVIDER=""
 HARNESS_MODEL=""
 HARNESS_THINKING=""
 HARNESS_CFG_PATH=""
+HAS_REPO_AGENTS=false
+repo_spec=""
+repo_source=""
 if [[ -n "${BEAD_ID:-}" && -d .beads ]]; then
   repo_spec="$(bd show "$BEAD_ID" --json 2>/dev/null | python3 -c '
 import json, re, sys
@@ -73,7 +76,41 @@ desc = (items[0].get("description") or "") if items else ""
 m = re.search(r"^Repo:\s*([A-Za-z0-9_.:/@-]+)", desc, re.MULTILINE)
 if m: print(m.group(1).rstrip("/"))
 ' || true)"
-  if [[ -n "$repo_spec" ]]; then
+  repo_source="bead ${BEAD_ID}"
+elif [[ -n "${REPO:-}" ]]; then
+  repo_spec="${REPO%/}"
+  repo_source="REPO=${REPO}"
+elif [[ -d .beads && "${1:-}" == "pi" ]]; then
+  repo_spec="$(HARNESS_REPO_VAL="${HARNESS_REPO:-}" python3 - <<'PY' || true
+import json, os, re, subprocess
+harness_repo = os.environ.get("HARNESS_REPO_VAL", "").strip()
+def query(args):
+    r = subprocess.run(["bd"] + args + ["--json"], capture_output=True, text=True)
+    s = r.stdout
+    i = s.find("[")
+    return json.loads(s[i:]) if i != -1 else []
+for args in (["list", "--status", "open"], ["list", "--all"]):
+    repos = []
+    for item in query(args):
+        desc = item.get("description") or ""
+        m = re.search(r"^Repo:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", desc, re.MULTILINE)
+        if m:
+            slug = m.group(1).removesuffix(".git")
+            if slug not in repos:
+                repos.append(slug)
+    non_harness = [r for r in repos if r != harness_repo]
+    if non_harness:
+        print(non_harness[0])
+        break
+    if repos:
+        print(repos[0])
+        break
+PY
+  )"
+  repo_source="bd database ${BEADS_DB:-gm}"
+fi
+
+if [[ -n "$repo_spec" ]]; then
     if [[ "$repo_spec" == http://* || "$repo_spec" == https://* || "$repo_spec" == git@* ]]; then
       clone_url="$repo_spec"
     elif [[ "$repo_spec" == */* ]]; then
@@ -86,7 +123,7 @@ if m: print(m.group(1).rstrip("/"))
     if [[ -n "$clone_url" ]]; then
       repo_dir="$(basename "${clone_url%.git}")"
       if [[ ! -d "./${repo_dir}/.git" ]]; then
-        echo "[entrypoint] Pre-cloning ${clone_url} -> ./${repo_dir} (from bead ${BEAD_ID})..."
+        echo "[entrypoint] Pre-cloning ${clone_url} -> ./${repo_dir} (from ${repo_source})..."
         git clone "$clone_url" "./${repo_dir}" || true
       fi
       # Deterministic per-repo toolchain acquisition via mise (user-space, cached in named volume)
@@ -167,6 +204,9 @@ if md_files:
         overrides = ", ".join(f"{k}={merged_map[k]}" for k in r_order if k != "replacePrompt")
         print(f"[entrypoint] Composed repo persona .pi/agents/{src.name} ({overrides or 'prompt overlay'})")
 PY
+        if compgen -G "./.pi/agents/*.md" >/dev/null 2>&1; then
+          HAS_REPO_AGENTS=true
+        fi
       fi
       # Per-repo harness model override via .pi-harness.json
       if [[ -f "./${repo_dir}/.pi-harness.json" ]]; then
@@ -202,22 +242,26 @@ PY
         fi
       fi
     fi
-  fi
 fi
 
-if [[ "${1:-}" == "pi" ]] && [[ -n "$HARNESS_PROVIDER" || -n "$HARNESS_MODEL" || -n "$HARNESS_THINKING" ]]; then
+if [[ "${1:-}" == "pi" ]] && [[ -n "$HARNESS_PROVIDER" || -n "$HARNESS_MODEL" || -n "$HARNESS_THINKING" || "$HAS_REPO_AGENTS" == "true" ]]; then
   has_provider=false
   has_model=false
   has_thinking=false
+  has_approve_flag=false
   for arg in "${@:2}"; do
     case "$arg" in
       --) break ;;
       --provider|--provider=*) has_provider=true ;;
       --model|--model=*) has_model=true ;;
       --thinking|--thinking=*) has_thinking=true ;;
+      --approve|-a|--no-approve|-na) has_approve_flag=true ;;
     esac
   done
   extra_pi_args=()
+  if [[ "$HAS_REPO_AGENTS" == "true" && "$has_approve_flag" == "false" ]]; then
+    extra_pi_args+=(--approve)
+  fi
   if [[ -n "$HARNESS_PROVIDER" && "$has_provider" == "false" ]]; then
     if [[ -n "$HARNESS_MODEL" || "$has_model" == "true" ]]; then
       extra_pi_args+=(--provider "$HARNESS_PROVIDER")
@@ -232,7 +276,7 @@ if [[ "${1:-}" == "pi" ]] && [[ -n "$HARNESS_PROVIDER" || -n "$HARNESS_MODEL" ||
     extra_pi_args+=(--thinking "$HARNESS_THINKING")
   fi
   if [[ ${#extra_pi_args[@]} -gt 0 ]]; then
-    echo "[entrypoint] Applying ${HARNESS_CFG_PATH}: ${extra_pi_args[*]}"
+    echo "[entrypoint] Applying repo config (${HARNESS_CFG_PATH:-.pi/agents}): ${extra_pi_args[*]}"
     shift
     exec pi "${extra_pi_args[@]}" "$@"
   fi
