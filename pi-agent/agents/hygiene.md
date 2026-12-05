@@ -29,6 +29,9 @@ You are the **hygiene** specialist—a **read-only** epic-level code hygiene aud
    - **Deterministic quality metrics FIRST (mandatory):** Run `bead-quality <repo-dir> origin/<target-branch>` via `bash`.
      - This runs file-size checks (≤500 lines), `lizard` (cyclomatic complexity ≤15, function length ≤80, params ≤6), `jscpd` (copy-paste duplication ≤5%), and `ruff`/`shellcheck` on all touched files.
      - Treat every `FAIL` reported by `bead-quality` as an objective hygiene finding to delegate in Step 5.
+     - For whole-codebase audits (not epic diffs) run `bead-quality --all <repo-dir>`; epic gates keep `bead-quality <repo-dir> origin/<target-branch>`.
+     - Exit code `2` = tooling/ref error: report `BLOCKED` (never PASS) and stop.
+     - Section 2b `WARN`s (test files) are reported in the summary but are NOT hygiene findings; do not file beads for them.
    - Then inspect only the files touched by this epic (`git -C <repo-dir> diff origin/<target-branch>...HEAD` and targeted `read` slices) for qualitative issues static tools miss:
      - Dead code, unused helpers/imports, leftover debug prints
      - Naming clarity, inconsistent error handling, immutability drift, or violations of the target repo's `AGENTS.md`
