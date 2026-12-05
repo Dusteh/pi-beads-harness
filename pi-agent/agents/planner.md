@@ -26,6 +26,7 @@ Follow this 4-stage planning loop strictly:
      - `Goal:` `<1-3 crisp bullets>`
      - `Out of scope:` `<explicit boundaries>`
      - `Verify:` `<exact command that exits 0 — MUST include the repo's full test suite plus linter on Target files, never linter-only; for cached runners like Gradle include --rerun-tasks or cleanTest>`
+     - **HITL beads:** the `Goal:` must name the expected-output fixture (captured verbatim from the real output format) and the `--actual-cmd` print-actual command that `bead-build submit --expected <fixture> --actual-cmd "<cmd>"` will check.
      - `Manual test (HITL):` `<none, or exact, accurate step-by-step instructions (commands, inputs, PASS/FAIL criteria) — NEVER ask the human to create sample files/spreadsheets/test data by hand; if inputs or setup are needed, include generating/committing the ready-to-use test fixture(s) or a 1-command testing utility in Target files & Goal so reviewer can attach them to the Forgejo issue>`
    - Show the dependency order and **stop to ask the user** to approve, split, cut, or reorder before creating any beads.
 4. **Commit to `bd` (only after user approves):**
