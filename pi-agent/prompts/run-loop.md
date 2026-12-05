@@ -45,4 +45,5 @@ Repeat for `cycle = 1 .. ${1:-10}`:
 6. **Final Report:**
    - Print a concise table/list of every cycle completed and why the loop stopped (`Queue drained`, `Max cycles reached`, `BLOCKED`, or `Circuit-breaker`).
    - Run `bd list --label needs-hitl` and print a prominent **`ACTION NEEDED (HITL)`** section with exact manual test instructions for any waiting HITL beads (reminding the user of `/hitl <id> pass|fail`).
+   - Also run `bd list --label hitl-required --status open` and list upcoming HITL beads (ID, ready/blocked, where the steps live) under **`ACTION NEEDED (HITL)`** even if none are labeled `needs-hitl` yet (and flag any other open bead whose `Manual test (HITL):` is not `none`/`n/a`).
    - Run `bd status` to show overall remaining open/blocked/closed counts.

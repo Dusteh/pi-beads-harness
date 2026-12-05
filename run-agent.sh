@@ -6,6 +6,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BEADS_DB_ARG=""
 BEADS_PREFIX_ARG=""
 BEAD_ID_ARG=""
+REPO_ARG=""
 EXTRA_CMD=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -21,8 +22,12 @@ while [[ $# -gt 0 ]]; do
       BEAD_ID_ARG="$2"
       shift 2
       ;;
+    --repo)
+      REPO_ARG="$2"
+      shift 2
+      ;;
     -h|--help)
-      echo "Usage: $0 [--db <beads-db>] [--prefix <issue-prefix>] [--bead <bead-id>] [-- <pi args...>]"
+      echo "Usage: $0 [--db <beads-db>] [--prefix <issue-prefix>] [--bead <bead-id>] [--repo <owner/repo>] [-- <pi args...>]"
       exit 0
       ;;
     --)
@@ -44,6 +49,7 @@ run_args=()
 [[ -n "$BEADS_DB_ARG" ]] && run_args+=(-e "BEADS_DB=${BEADS_DB_ARG}")
 [[ -n "$BEADS_PREFIX_ARG" ]] && run_args+=(-e "BEADS_PREFIX=${BEADS_PREFIX_ARG}")
 [[ -n "$BEAD_ID_ARG" ]] && run_args+=(-e "BEAD_ID=${BEAD_ID_ARG}")
+[[ -n "$REPO_ARG" ]] && run_args+=(-e "REPO=${REPO_ARG}")
 
 # Forward terminal capabilities for bracketed paste & OSC 52 clipboard support
 term_val="${TERM:-xterm-256color}"

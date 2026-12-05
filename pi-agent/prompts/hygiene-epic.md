@@ -12,6 +12,7 @@ Run the **read-only** epic-level **code hygiene audit and full-test pre-merge ga
    - All child beads under `$1` are `closed`
    - `origin/<target-root-branch>` was merged into `epic/$1` so the epic branch is up to date
    - The **full test suite and linters** were executed
+   - The deterministic quality gate (`bead-quality <repo-dir> origin/<target-root-branch>` — file size, `lizard` complexity, `jscpd` duplication, `ruff`/`shellcheck`) was run
    - **If findings or failures exist:** atomic follow-up `chore`/`bug` beads were filed under `$1` (with `needs-plan` for larger refactors) and synced to Forgejo—with **no direct code edits** and no PR opened yet.
    - **If clean & green (exit `0`):** `forgejo-sync pr --epic $1 --head epic/$1` opened (or updated) the epic-level Forgejo PR linking `$1` and all child issues.
 3. Report either:

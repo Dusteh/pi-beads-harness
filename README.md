@@ -199,7 +199,7 @@ tail -f logs/run-loop-latest.log
 ./run-agent.sh --db gm --prefix gm -- forgejo-sync push
 ./run-agent.sh --db gm --prefix gm -- forgejo-sync pull --repo <owner>/<repo>
 ```
-Inside interactive Pi: `/plan-loop [goal | owner/repo]` → `/run-cycle` or `/run-loop [max=10]` → `/hitl <id> pass|fail|retry|review|decompose` → `/audit-loop`.
+Inside interactive Pi: `/plan-loop [goal | owner/repo]` → `/run-cycle` or `/run-loop [max=10]` → `/hitl <id> pass|fail|retry|review|decompose` → `/audit-loop` (or `/analysis-point <observation & bead-id>` anytime to log a targeted harness finding directly to `pi-beads-harness`).
 
 While `run-loop.sh` is running, you can also resolve `needs-hitl` tickets directly from the Forgejo issue UI by posting a comment starting with `/hitl pass [notes]`, `/hitl fail <what failed>`, `/hitl retry [guidance]`, `/hitl review [notes]`, or `/hitl decompose [notes]`. `forgejo-sync sync` processes the command deterministically via `bead-hitl` at the start of the next cycle (if the queue already drained, restart `./run-loop.sh` after commenting).
 

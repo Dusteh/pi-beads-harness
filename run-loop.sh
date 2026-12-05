@@ -583,7 +583,34 @@ done
 
 echo ""
 echo "=== Final Status ==="
-run_bd_check 'bd status && echo "" && echo "--- ACTION NEEDED (HITL) ---" && bd list --label needs-hitl && echo "" && echo "--- EPICS READY FOR HYGIENE & FINAL MERGE ---" && python3 - <<'\''PY'\''
+run_bd_check 'bd status && echo "" && echo "--- ACTION NEEDED (HITL: needs-hitl) ---" && bd list --label needs-hitl && echo "" && echo "--- UPCOMING HITL (hitl-required / Manual test != none) ---" && python3 - <<'\''PY'\''
+import json, re, subprocess
+def bd_json(args):
+    r = subprocess.run(["bd"] + args + ["--json"], capture_output=True, text=True)
+    s = r.stdout
+    i = s.find("[")
+    return json.loads(s[i:]) if i != -1 else []
+ready_ids = {x["id"] for x in bd_json(["ready"])}
+upcoming = []
+for item in bd_json(["list", "--status", "open"]):
+    if (item.get("issue_type") or "").lower() == "epic":
+        continue
+    lbs = set(item.get("labels") or [])
+    if "needs-hitl" in lbs:
+        continue
+    desc = item.get("description") or ""
+    mh = re.search(r"^Manual test \(HITL\):\s*(.+)$", desc, re.MULTILINE)
+    has_manual = bool(mh and not re.match(r"^(none|n/a)(\b|\s|\(|$)", mh.group(1).strip(), re.IGNORECASE))
+    if "hitl-required" in lbs or has_manual:
+        st = "ready" if item["id"] in ready_ids else "blocked/waiting"
+        upcoming.append((item["id"], st, item.get("title", "")))
+if upcoming:
+    for bid, st, title in upcoming:
+        print(f"  {bid} [{st}]: {title}  (see: bd show {bid})")
+else:
+    print("  (none)")
+PY
+echo "" && echo "--- EPICS READY FOR HYGIENE & FINAL MERGE ---" && python3 - <<'\''PY'\''
 import json, subprocess
 def bd_json(args):
     r = subprocess.run(["bd"] + args + ["--json"], capture_output=True, text=True)
