@@ -368,6 +368,66 @@ sys.exit(1)
       fi
     fi
 
+    hitl_excerpt_cmd=""
+    hitl_excerpt_json=""
+    hitl_forced_note=""
+    if bd label list "$id" 2>/dev/null | grep -qw "hitl-required" && [[ "$details" != *"MISSING TOOLING"* ]]; then
+      if [[ "$force_hitl" == "true" ]]; then
+        hitl_forced_note="⚠ FORCED: output check bypassed"
+      else
+        hitl_comments="$(bd comments "$id" --json 2>/dev/null || echo '[]')"
+        hitl_lines="$(COMMENTS_JSON="$hitl_comments" python3 -c '
+import json, os, re
+raw = os.environ.get("COMMENTS_JSON", "")
+i = raw.find("[")
+data = []
+if i != -1:
+    try:
+        data = json.loads(raw[i:])
+    except Exception:
+        data = []
+for c in reversed(data if isinstance(data, list) else []):
+    txt = c.get("text") or c.get("body") or ""
+    if "READY FOR REVIEW" in txt:
+        e = re.search(r"^HITL-EXPECTED:[ \t]*(.+?)[ \t]*$", txt, re.MULTILINE)
+        a = re.search(r"^HITL-ACTUAL-CMD:[ \t]*(.+?)[ \t]*$", txt, re.MULTILINE)
+        if e and a:
+            print(e.group(1))
+            print(a.group(1))
+        break
+')"
+        hitl_expected="$(printf '%s\n' "$hitl_lines" | sed -n 1p)"
+        hitl_cmd="$(printf '%s\n' "$hitl_lines" | sed -n 2p)"
+        if [[ -z "$hitl_expected" || -z "$hitl_cmd" ]]; then
+          echo "ERROR: $id is hitl-required but its READY FOR REVIEW comment lacks HITL-EXPECTED/HITL-ACTUAL-CMD lines; nothing posted (use --force to bypass)." >&2
+          exit 2
+        fi
+        if [[ "$hitl_expected" != /* && ! -f "$hitl_expected" ]]; then
+          hitl_expected="$repo/$hitl_expected"
+        fi
+        if command -v hitl-output-check >/dev/null 2>&1; then
+          hitl_checker=(hitl-output-check)
+        else
+          hitl_checker=(python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/hitl_output_check.py")
+        fi
+        hitl_rc=0
+        hitl_excerpt_json="$("${hitl_checker[@]}" --expected "$hitl_expected" --actual-cmd "$hitl_cmd" --cwd "$repo")" || hitl_rc=$?
+        if [[ $hitl_rc -ne 0 ]]; then
+          echo "ERROR: HITL output check failed (exit $hitl_rc); nothing posted, labels unchanged (use --force to bypass)." >&2
+          echo "$hitl_excerpt_json" >&2
+          exit 2
+        fi
+        hitl_excerpt_cmd="$hitl_cmd"
+        dup=false
+        for af in "${attach_files[@]}"; do
+          if [[ "$(readlink -f "$af")" == "$(readlink -f "$hitl_expected")" ]]; then dup=true; fi
+        done
+        if [[ "$dup" != "true" ]]; then
+          attach_files+=("$hitl_expected")
+        fi
+      fi
+    fi
+
     attach_names=""
     if [[ ${#attach_files[@]} -gt 0 ]]; then
       for af in "${attach_files[@]}"; do
@@ -375,7 +435,7 @@ sys.exit(1)
       done
     fi
 
-    comment_body="$(BEAD_JSON="$bead_json" ATTACH_NAMES="$attach_names" python3 - "$id" "$parent" "$sha" "$details" "$manual_steps" <<'PY'
+    comment_body="$(BEAD_JSON="$bead_json" ATTACH_NAMES="$attach_names" HITL_JSON="$hitl_excerpt_json" HITL_CMD="$hitl_excerpt_cmd" HITL_FORCED="$hitl_forced_note" python3 - "$id" "$parent" "$sha" "$details" "$manual_steps" <<'PY'
 import json, os, re, sys
 
 bid, parent, sha, details, explicit_steps = sys.argv[1:6]
@@ -458,6 +518,24 @@ if steps:
             lines.append(f"   - {cleaned}")
 else:
     lines.append("2. Verify the behavior described in the ticket above and confirm no regressions.")
+
+if os.environ.get("HITL_FORCED"):
+    lines.extend(["", os.environ["HITL_FORCED"]])
+
+if os.environ.get("HITL_JSON"):
+    try:
+        hres = json.loads(os.environ["HITL_JSON"])
+        lines.extend([
+            "", "#### Actual output excerpt (re-run by reviewer)",
+            "```bash", os.environ.get("HITL_CMD", ""), "```",
+            "```",
+        ])
+        hdr = hres.get("header_actual")
+        lines.append(hdr if isinstance(hdr, str) else ",".join(hdr or []))
+        lines.extend(hres.get("excerpt") or [])
+        lines.extend(["```", f"Expected rows matched {hres.get('matched')}/{hres.get('total')}"])
+    except Exception:
+        pass
 
 attach_list = [ln.strip() for ln in os.environ.get("ATTACH_NAMES", "").splitlines() if ln.strip()]
 if attach_list:
