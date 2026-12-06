@@ -24,12 +24,13 @@ def run(comments_arg):
         arg = f"'{comments_arg}'" if comments_arg is not None else ""
         return subprocess.run(
             ["bash", "-c", f'source "{LIB}" && parse_bead_meta x-1.2 {arg}'],
-            capture_output=True, text=True, env=env)
+            capture_output=True, text=True, env=env, check=False)
 
 
 class ParseMetaCommentsTest(unittest.TestCase):
     def test_comment_parent_overrides_base_branch(self):
-        c = json.dumps([{"text": "READY FOR REVIEW: branch=bead/x-1.2 parent=bead/x-9 | s"}])
+        text = "READY FOR REVIEW: branch=bead/x-1.2 parent=bead/x-9 | s"
+        c = json.dumps([{"text": text}])
         self.assertEqual(run(c).stdout.split(), ["o/r", "bead/x-9"])
 
     def test_without_comments_uses_base_branch(self):
