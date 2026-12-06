@@ -70,37 +70,9 @@ if [[ -n "$source_comment" ]]; then
   marker=$'\n\n'"<!-- fj-comment: ${source_comment} -->"
 fi
 
-sync_forgejo() {
-  if [[ "$do_sync" == "true" ]] && command -v forgejo-sync >/dev/null 2>&1; then
-    forgejo-sync push || true
-  fi
-}
-
-detect_root_branch() {
-  local repo_dir="$1"
-  if [[ -n "${ROOT_BRANCH:-}" ]]; then
-    echo "$ROOT_BRANCH"
-    return 0
-  fi
-  local ref=""
-  ref="$(git -C "$repo_dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
-  if [[ -z "$ref" ]] && git -C "$repo_dir" remote get-url origin >/dev/null 2>&1; then
-    git -C "$repo_dir" remote set-head origin --auto >/dev/null 2>&1 || true
-    ref="$(git -C "$repo_dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
-  fi
-  if [[ -n "$ref" ]]; then
-    echo "${ref#origin/}"
-    return 0
-  fi
-  local cand
-  for cand in main base master trunk core; do
-    if git -C "$repo_dir" rev-parse --verify "origin/${cand}" >/dev/null 2>&1 || git -C "$repo_dir" rev-parse --verify "${cand}" >/dev/null 2>&1; then
-      echo "$cand"
-      return 0
-    fi
-  done
-  echo "base"
-}
+_bead_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/bead_common.sh disable=SC1091
+source "${_bead_dir}/lib/bead_common.sh"
 
 labels="$(bd label list "$id" 2>/dev/null || true)"
 if ! grep -qw "needs-hitl" <<< "$labels"; then

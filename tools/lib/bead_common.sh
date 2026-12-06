@@ -2,7 +2,7 @@
 # Shared helpers for bead-* tools (sourced, not executed).
 
 sync_forgejo() {
-  if command -v forgejo-sync >/dev/null 2>&1; then
+  if [[ "${do_sync:-true}" == "true" ]] && command -v forgejo-sync >/dev/null 2>&1; then
     forgejo-sync push || true
   fi
 }
