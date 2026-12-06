@@ -5,7 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
-SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "run-loop.sh")
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "..", "lib", "run_loop_watch.sh")
 
 
 def call(tmp, log_text, flag_text=None, make_log=True):
@@ -20,7 +21,8 @@ def call(tmp, log_text, flag_text=None, make_log=True):
     out = os.path.join(tmp, "runs")
     script = (
         'eval "$(sed -n "/^write_run_record() {/,/^}/p" "$SCRIPT")"\n'
-        'write_run_record c1 bead-9 2026-01-01T00:00:00Z 2026-01-01T00:05:00Z 7 "$LOG" "$FLAG"\n'
+        'write_run_record c1 bead-9 2026-01-01T00:00:00Z '
+        '2026-01-01T00:05:00Z 7 "$LOG" "$FLAG"\n'
     )
     subprocess.run(["bash", "-c", script], check=True,
                    env={**os.environ, "SCRIPT": SCRIPT, "LOG": log, "FLAG": flag,
