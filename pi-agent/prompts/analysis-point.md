@@ -10,6 +10,7 @@ Analysis point: `${@:-}`
    - If `${@:-}` is empty, ask the user what behavior/discrepancy they want analyzed (and which bead ID, if any) and stop.
    - If a bead ID is mentioned, run `bd show <id> && bd comments <id>` to inspect the exact ticket description, labels, and comments recorded in `bd`.
    - If the discrepancy involves what an agent said in the REPL/terminal vs. what it wrote to `bd`/Forgejo, run a compact Python snippet over the newest session `.jsonl` files under `~/.pi/agent/sessions/` (never `read` raw `.jsonl` files directly) to extract the exact assistant message vs. tool call arguments/results.
+   - For whole-codebase quality audits use `bead-quality --all <repo>` (epic gates keep `bead-quality <repo> origin/<target>`). Exit `2` = tooling/ref error: report BLOCKED, never PASS. Section 2b WARNs (test files) are reported but are not hygiene findings.
 2. **Pinpoint root cause:**
    - Identify *why* the mismatch or friction occurred (e.g., prompt ambiguity in `pi-agent/agents/*.md` or `pi-agent/prompts/*.md`, script formatting/truncation in `tools/bead_*.sh` or `tools/forgejo_sync.py`, or model non-compliance).
 3. **File a harness feedback ticket against `$HARNESS_REPO`:**

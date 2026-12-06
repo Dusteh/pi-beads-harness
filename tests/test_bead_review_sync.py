@@ -8,7 +8,9 @@ import unittest
 TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools")
 
 FAKE_BD = r"""#!/usr/bin/env bash
-if [[ "$1" == "label" && "$2" == "list" ]]; then echo 'needs-hitl needs-review'; exit 0; fi
+if [[ "$1" == "label" && "$2" == "list" ]]; then
+  echo 'needs-hitl needs-review'; exit 0
+fi
 if [[ "$1" == "show" ]]; then
   echo '[{"id":"b1","title":"t","description":"Repo: repo\nBase branch: epic/x"}]'
 elif [[ "$1" == "comments" || "$1" == "dep" ]]; then echo '[]'; fi
@@ -17,7 +19,9 @@ exit 0
 
 
 def git(repo, *args):
-    subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, text=True)
+    subprocess.run(
+        ["git", "-C", repo, *args], check=True, capture_output=True, text=True
+    )
 
 
 def commit(repo, content, msg):
@@ -40,7 +44,8 @@ class SyncTest(unittest.TestCase):
             fh.write(FAKE_BD)
         os.chmod(bd, 0o755)
         self.env = {**os.environ, "PATH": bindir + os.pathsep + os.environ["PATH"],
-                    "ROOT_BRANCH": "base", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                    "ROOT_BRANCH": "base", "GIT_AUTHOR_NAME": "t",
+                    "GIT_AUTHOR_EMAIL": "t@t",
                     "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
         r = self.repo
         git(r, "init", "-q", "-b", "base")
@@ -54,7 +59,10 @@ class SyncTest(unittest.TestCase):
         r = self.repo
         git(r, "checkout", "-qb", "bead/b1", "epic/x")
         if merge_base:
-            subprocess.run(["git", "-C", r, "merge", "-q", "--no-edit", "base"], env=self.env, capture_output=True)
+            subprocess.run(
+                ["git", "-C", r, "merge", "-q", "--no-edit", "base"],
+                env=self.env, capture_output=True,
+            )
             commit(r, "resolved\n", "resolve")
         else:
             commit(r, "epic\nbead\n", "bead change")
@@ -62,9 +70,15 @@ class SyncTest(unittest.TestCase):
 
     def run_pass(self, script):
         if script == "review":
-            cmd = ["bash", os.path.join(TOOLS, "bead_review.sh"), "pass", "b1", self.repo, "epic/x", "ok"]
+            cmd = [
+                "bash", os.path.join(TOOLS, "bead_review.sh"),
+                "pass", "b1", self.repo, "epic/x", "ok",
+            ]
         else:
-            cmd = ["bash", os.path.join(TOOLS, "bead_hitl.sh"), "pass", "b1", "--no-sync"]
+            cmd = [
+                "bash", os.path.join(TOOLS, "bead_hitl.sh"),
+                "pass", "b1", "--no-sync",
+            ]
         return subprocess.run(cmd, env=self.env, cwd=os.path.dirname(self.repo),
                               capture_output=True, text=True)
 
