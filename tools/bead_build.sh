@@ -201,6 +201,20 @@ case "$action" in
       exit 2
     fi
     id="$1"
+    start_ok=0
+    start_last_cmd=""
+    start_cleanup() {
+      local rc=$?
+      trap - EXIT ERR
+      if [[ "$start_ok" != 1 ]]; then
+        bd label remove "$id" in-progress >/dev/null 2>&1 || true
+        bd comment "$id" "BLOCKED: start failed: exit ${rc} at '${start_last_cmd}'" >/dev/null 2>&1 || true
+        sync_forgejo
+      fi
+      exit "$rc"
+    }
+    trap 'start_last_cmd="$BASH_COMMAND"' ERR
+    trap start_cleanup EXIT
     bd label add "$id" in-progress >/dev/null
     sync_forgejo
 
@@ -229,6 +243,7 @@ case "$action" in
       exit 1
     fi
 
+    start_ok=1
     echo "=== [bead-build] CLAIMED & CHECKED OUT ==="
     echo "bead=$id repo=$repo_dir branch=bead/$id parent=$parent"
     echo ""
