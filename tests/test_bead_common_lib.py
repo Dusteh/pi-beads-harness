@@ -10,7 +10,9 @@ FUNCS = ("sync_forgejo", "parse_bead_meta", "detect_root_branch")
 
 
 def bash(script, env=None):
-    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+    return subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, env=env
+    )
 
 
 class CommonLibTest(unittest.TestCase):
