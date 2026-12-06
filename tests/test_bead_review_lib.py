@@ -1,4 +1,7 @@
-"""bead_review.sh sources shared lib and delegates hitl/fail to lib/bead_review_cmds.sh."""
+"""bead_review.sh sources shared lib.
+
+It delegates hitl/fail to lib/bead_review_cmds.sh.
+"""
 import os
 import subprocess
 import unittest
