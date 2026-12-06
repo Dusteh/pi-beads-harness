@@ -394,14 +394,16 @@ else:
 done
 
 echo ""
-echo "=== Final Status ==="
-run_bd_check 'bd status && echo "" && echo "--- ACTION NEEDED (HITL: needs-hitl) ---" && bd list --label needs-hitl && echo "" && echo "--- UPCOMING HITL (hitl-required / Manual test != none) ---" && python3 - <<'\''PY'\''
-import json, re, subprocess
+BD_JSON_PY='import json, subprocess
 def bd_json(args):
     r = subprocess.run(["bd"] + args + ["--json"], capture_output=True, text=True)
     s = r.stdout
     i = s.find("[")
-    return json.loads(s[i:]) if i != -1 else []
+    return json.loads(s[i:]) if i != -1 else []'
+echo "=== Final Status ==="
+run_bd_check 'bd status && echo "" && echo "--- ACTION NEEDED (HITL: needs-hitl) ---" && bd list --label needs-hitl && echo "" && echo "--- UPCOMING HITL (hitl-required / Manual test != none) ---" && python3 - <<'\''PY'\''
+import re
+'"$BD_JSON_PY"'
 ready_ids = {x["id"] for x in bd_json(["ready"])}
 upcoming = []
 for item in bd_json(["list", "--status", "open"]):
@@ -423,12 +425,7 @@ else:
     print("  (none)")
 PY
 echo "" && echo "--- EPICS READY FOR HYGIENE & FINAL MERGE ---" && python3 - <<'\''PY'\''
-import json, subprocess
-def bd_json(args):
-    r = subprocess.run(["bd"] + args + ["--json"], capture_output=True, text=True)
-    s = r.stdout
-    i = s.find("[")
-    return json.loads(s[i:]) if i != -1 else []
+'"$BD_JSON_PY"'
 epics = bd_json(["list", "--type", "epic", "--status", "open"])
 ready = []
 for ep in epics:
