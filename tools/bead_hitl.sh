@@ -33,6 +33,8 @@ id="$1"
 shift
 
 source_comment=""
+# do_sync is read by sync_forgejo in tools/lib/bead_common.sh
+# shellcheck disable=SC2034
 do_sync=true
 note_parts=()
 
@@ -47,6 +49,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --no-sync)
+      # shellcheck disable=SC2034
       do_sync=false
       shift
       ;;
