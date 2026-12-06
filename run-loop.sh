@@ -176,6 +176,27 @@ PY
     agent bash -lc "bd label remove \"$bead_id\" \"$remove_label\" || true; bd label add \"$bead_id\" \"$add_label\" && bd comment \"$bead_id\" \"\$WATCHDOG_COMMENT\" && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)" < /dev/null
 }
 
+# Persist a per-subagent run record (start/end, exit code, last tool call, transcript path)
+write_run_record() {
+  local container="$1" bead_id="$2" start_iso="$3" end_iso="$4" rc="$5" log_file="$6" timeout_flag="$7"
+  local dir="${RUN_RECORD_DIR:-${SCRIPT_DIR:-.}/logs/runs}"
+  local last_tool="" timeout_reason=""
+  mkdir -p "$dir" || return 0
+  if [[ -f "$log_file" ]]; then
+    last_tool="$(grep -E '^\[[0-9:]+\] -> ' "$log_file" | tail -n 1 | sed -E 's/^\[[0-9:]+\] -> //' || true)"
+  fi
+  [[ -f "$timeout_flag" ]] && timeout_reason="$(cat "$timeout_flag")"
+  python3 -c '
+import json, sys
+k = ["container", "bead_id", "start", "end", "exit_code", "transcript", "last_tool_call", "timeout"]
+v = sys.argv[1:]
+rec = dict(zip(k, v))
+rec["exit_code"] = int(rec["exit_code"])
+print(json.dumps(rec, indent=2))
+' "$container" "$bead_id" "$start_iso" "$end_iso" "$rc" "$log_file" "$last_tool" "$timeout_reason" > "$dir/${container}.json" || true
+  return 0
+}
+
 # Run a headless Pi container with live JSON streaming and an idle watchdog
 run_watched_pi() {
   local container_name="$1"
@@ -188,6 +209,8 @@ run_watched_pi() {
   ACTIVE_CONTAINER="$container_name"
   rm -f "$timeout_flag"
   : > "$log_file"
+  local run_start_iso
+  run_start_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
   # Background watchdog: kills container if idle >= IDLE_TIMEOUT or total elapsed >= MAX_CYCLE_SECONDS
   (
@@ -331,6 +354,7 @@ for raw in sys.stdin:
     wait "$WATCHDOG_PID" 2>/dev/null || true
     WATCHDOG_PID=""
   fi
+  write_run_record "$container_name" "$bead_id" "$run_start_iso" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$rc" "$log_file" "$timeout_flag"
   ACTIVE_CONTAINER=""
   LAST_PI_RC="$rc"
   return 0
