@@ -3,7 +3,9 @@ import subprocess
 import tempfile
 import unittest
 
-SCRIPT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "tools", "bead_build.sh"))
+SCRIPT = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "tools", "bead_build.sh")
+)
 
 BD_STUB = r'''#!/usr/bin/env bash
 echo "bd $*" >> "$STUB_LOG"

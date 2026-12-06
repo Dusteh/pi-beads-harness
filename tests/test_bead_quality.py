@@ -81,7 +81,11 @@ class BeadQualityAllModeTest(unittest.TestCase):
         self.assertIn("mode=all", r.stdout)
 
 
-LONG_FN = "function f() {\n" + "".join(f"  console.log({i});\n" for i in range(100)) + "}\n"
+LONG_FN = (
+    "function f() {\n"
+    + "".join(f"  console.log({i});\n" for i in range(100))
+    + "}\n"
+)
 
 
 class BeadQualityTestFileLizardTest(unittest.TestCase):

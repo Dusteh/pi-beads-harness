@@ -4,7 +4,9 @@ import subprocess
 import tempfile
 import unittest
 
-SCRIPT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "tools", "bead_review.sh"))
+SCRIPT = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "tools", "bead_review.sh")
+)
 
 BD_STUB = r'''#!/usr/bin/env bash
 echo "bd $*" >> "$STUB_LOG"
@@ -47,7 +49,8 @@ class Env:
                 f.write(body)
             os.chmod(p, 0o755)
         self.env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"],
-                        STUB_LOG=self.log, STUB_COMMENTS=comments, STUB_POSTED=self.posted,
+                        STUB_LOG=self.log, STUB_COMMENTS=comments,
+                        STUB_POSTED=self.posted,
                         STUB_LABELS="hitl-required")
 
     def run(self, *extra, findings="ok"):
@@ -104,7 +107,10 @@ class ReviewHitlTest(unittest.TestCase):
         self.assertIn("cat out.csv", p)
         self.assertIn("3,4", p)
         self.assertIn("Expected rows matched 1/1", p)
-        attaches = [ln for ln in e.logtext().splitlines() if ln.startswith("forgejo-sync attach")]
+        attaches = [
+            ln for ln in e.logtext().splitlines()
+            if ln.startswith("forgejo-sync attach")
+        ]
         self.assertEqual(len(attaches), 1)
         self.assertEqual(attaches[0].count("expected.csv"), 1)
 

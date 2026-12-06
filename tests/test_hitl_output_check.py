@@ -73,8 +73,8 @@ class T(unittest.TestCase):
         self.assertEqual(rc, 2)
 
     def test_missing_expected(self):
-        p = subprocess.run([sys.executable, TOOL, "--expected", "/nope", "--actual-cmd", "true"],
-                           capture_output=True, text=True)
+        cmd = [sys.executable, TOOL, "--expected", "/nope", "--actual-cmd", "true"]
+        p = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(p.returncode, 2)
 
 
