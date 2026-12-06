@@ -61,6 +61,7 @@ COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY tools/forgejo_sync.py /usr/local/bin/forgejo-sync
 COPY tools/bead_review.sh /usr/local/bin/bead-review
 COPY tools/bead_build.sh /usr/local/bin/bead-build
+COPY tools/lib/ /usr/local/bin/lib/
 COPY tools/bead_verify.sh /usr/local/bin/bead-verify
 COPY tools/bead_hitl.sh /usr/local/bin/bead-hitl
 COPY tools/hitl_output_check.py /usr/local/bin/hitl-output-check
