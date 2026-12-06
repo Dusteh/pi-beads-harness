@@ -34,8 +34,10 @@ class StartFailureTest(unittest.TestCase):
 
     def run_start(self, repo):
         self.env["FAKE_REPO"] = repo
-        proc = subprocess.run(["bash", os.path.join(TOOLS, "bead_build.sh"), "start", "b1"],
-                              cwd=self.work, env=self.env, capture_output=True, text=True)
+        cmd = ["bash", os.path.join(TOOLS, "bead_build.sh"), "start", "b1"]
+        proc = subprocess.run(
+            cmd, cwd=self.work, env=self.env, capture_output=True, text=True
+        )
         with open(self.log) as fh:
             return proc, fh.read().splitlines()
 
@@ -44,13 +46,23 @@ class StartFailureTest(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("label add b1 in-progress", calls)
         self.assertIn("label remove b1 in-progress", calls)
-        self.assertTrue(any(c.startswith("comment b1 BLOCKED: start failed:") for c in calls), calls)
+        self.assertTrue(
+            any(c.startswith("comment b1 BLOCKED: start failed:") for c in calls),
+            calls,
+        )
 
     def test_success_keeps_in_progress(self):
         repo = os.path.join(self.work, "good")
         os.mkdir(repo)
-        for args in (["init", "-q", "-b", "base"], ["commit", "-q", "--allow-empty", "-m", "i"]):
-            subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True)
+        steps = (
+            ["init", "-q", "-b", "base"],
+            ["commit", "-q", "--allow-empty", "-m", "i"],
+        )
+        for args in steps:
+            subprocess.run(
+                ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                check=True,
+            )
         proc, calls = self.run_start("good")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertNotIn("label remove b1 in-progress", calls)
