@@ -9,10 +9,17 @@ sync_forgejo() {
 
 parse_bead_meta() {
   local id="$1"
+  # Optional $2: comments JSON; a "parent=<branch>" in the latest comment wins.
+  local has_comments=0 comments_json=""
+  if [[ $# -ge 2 ]]; then
+    has_comments=1
+    comments_json="$2"
+  fi
   local show_json deps_up_json
   show_json="$(bd show "$id" --json 2>/dev/null || echo '[]')"
   deps_up_json="$(bd dep list "$id" --direction=up --json 2>/dev/null || echo '[]')"
-  SHOW_JSON="$show_json" DEPS_UP_JSON="$deps_up_json" python3 -c '
+  SHOW_JSON="$show_json" DEPS_UP_JSON="$deps_up_json" \
+    HAS_COMMENTS="$has_comments" COMMENTS_JSON="$comments_json" python3 -c '
 import json, os, re, sys
 def load_arr(raw):
     i = raw.find("[")
@@ -36,8 +43,16 @@ if m:
     repo = m.group(1).rstrip("/")
 
 parent = ""
+if os.environ.get("HAS_COMMENTS") == "1":
+    comments = load_arr(os.environ.get("COMMENTS_JSON", "")) or (item.get("comments") or [])
+    for c in reversed(comments):
+        txt = c.get("text") or c.get("body") or ""
+        mp = re.search(r"\bparent=([A-Za-z0-9_./-]+)", txt)
+        if mp:
+            parent = mp.group(1)
+            break
 mb = re.search(r"^Base branch:\s*([A-Za-z0-9_./-]+)", desc, re.MULTILINE)
-if mb:
+if not parent and mb:
     parent = mb.group(1).strip()
 
 if not parent and (item.get("issue_type") or "").lower() == "bug":
