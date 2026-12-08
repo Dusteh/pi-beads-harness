@@ -50,3 +50,6 @@ detect_root_branch() {
   done
   echo "base"
 }
+
+# shellcheck source=bead_workspace.sh
+source "${_bead_lib_dir}/bead_workspace.sh"
