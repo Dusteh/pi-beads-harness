@@ -3,18 +3,31 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-BEADS_DB_ARG="gm"
-BEADS_PREFIX_ARG="gm"
+read_dotenv_var() {
+  local key="$1"
+  local env_file="$SCRIPT_DIR/.env"
+  [[ -f "$env_file" ]] || return 0
+  grep -E "^[[:space:]]*${key}=" "$env_file" | tail -n 1 | cut -d= -f2- | tr -d '[:space:]"'\''' || true
+}
+
+BEADS_DB_ARG="${BEADS_DB:-}"
+BEADS_PREFIX_ARG="${BEADS_PREFIX:-}"
+if [[ -z "$BEADS_DB_ARG" ]]; then
+  BEADS_DB_ARG="$(read_dotenv_var BEADS_DB)"
+fi
+if [[ -z "$BEADS_PREFIX_ARG" ]]; then
+  BEADS_PREFIX_ARG="$(read_dotenv_var BEADS_PREFIX)"
+fi
 MAX_CYCLES=10
 
-if [[ -z "${IDLE_TIMEOUT:-}" && -f "$SCRIPT_DIR/.env" ]]; then
-  env_timeout="$(grep -E '^[[:space:]]*IDLE_TIMEOUT=' "$SCRIPT_DIR/.env" | tail -n 1 | cut -d= -f2- | tr -d '[:space:]"'\''' || true)"
+if [[ -z "${IDLE_TIMEOUT:-}" ]]; then
+  env_timeout="$(read_dotenv_var IDLE_TIMEOUT)"
   [[ -n "$env_timeout" ]] && IDLE_TIMEOUT="$env_timeout"
 fi
 IDLE_TIMEOUT="${IDLE_TIMEOUT:-900}"
 
-if [[ -z "${MAX_CYCLE_SECONDS:-}" && -f "$SCRIPT_DIR/.env" ]]; then
-  env_cycle_timeout="$(grep -E '^[[:space:]]*MAX_CYCLE_SECONDS=' "$SCRIPT_DIR/.env" | tail -n 1 | cut -d= -f2- | tr -d '[:space:]"'\''' || true)"
+if [[ -z "${MAX_CYCLE_SECONDS:-}" ]]; then
+  env_cycle_timeout="$(read_dotenv_var MAX_CYCLE_SECONDS)"
   [[ -n "$env_cycle_timeout" ]] && MAX_CYCLE_SECONDS="$env_cycle_timeout"
 fi
 MAX_CYCLE_SECONDS="${MAX_CYCLE_SECONDS:-1800}"
@@ -44,7 +57,7 @@ while [[ $# -gt 0 ]]; do
     -h|--help)
       echo "Usage: $0 [--db <beads-db>] [--prefix <prefix>] [--max <cycles=10>] [--idle-timeout <sec=900>] [--cycle-timeout <sec=1800>]"
       echo "Runs one fresh ephemeral Pi agent container per cycle (headless, 0% carry-over context) until the bd queue drains."
-      echo "IDLE_TIMEOUT and MAX_CYCLE_SECONDS can also be set in .env or the environment (CLI flags take precedence)."
+      echo "BEADS_DB, BEADS_PREFIX, IDLE_TIMEOUT, and MAX_CYCLE_SECONDS can be set in .env or the environment (CLI flags take precedence)."
       exit 0
       ;;
     *)
@@ -53,6 +66,14 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+missing_vars=()
+[[ -z "$BEADS_DB_ARG" ]] && missing_vars+=("BEADS_DB (--db)")
+[[ -z "$BEADS_PREFIX_ARG" ]] && missing_vars+=("BEADS_PREFIX (--prefix)")
+if [[ ${#missing_vars[@]} -gt 0 ]]; then
+  echo "Error: missing required configuration: ${missing_vars[*]}. Set BEADS_DB and BEADS_PREFIX in $SCRIPT_DIR/.env (or environment), or pass --db and --prefix." >&2
+  exit 1
+fi
 
 cd "$SCRIPT_DIR"
 IS_TTY=false
