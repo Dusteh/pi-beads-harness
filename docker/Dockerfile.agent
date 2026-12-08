@@ -66,13 +66,14 @@ COPY tools/bead_verify.sh /usr/local/bin/bead-verify
 COPY tools/bead_hitl.sh /usr/local/bin/bead-hitl
 COPY tools/hitl_output_check.py /usr/local/bin/hitl-output-check
 COPY tools/bead_quality.sh /usr/local/bin/bead-quality
-RUN chmod +x /usr/local/bin/hitl-output-check /usr/local/bin/entrypoint.sh /usr/local/bin/forgejo-sync /usr/local/bin/bead-review /usr/local/bin/bead-build /usr/local/bin/bead-verify /usr/local/bin/bead-hitl /usr/local/bin/bead-quality
+COPY tools/bead_reset_retry.sh /usr/local/bin/bead-reset-retry
+RUN chmod +x /usr/local/bin/hitl-output-check /usr/local/bin/entrypoint.sh /usr/local/bin/forgejo-sync /usr/local/bin/bead-review /usr/local/bin/bead-build /usr/local/bin/bead-verify /usr/local/bin/bead-hitl /usr/local/bin/bead-quality /usr/local/bin/bead-reset-retry
 
 USER agent
 WORKDIR /home/agent/work
 
 # Verify all required CLIs work as the non-root agent user (fail build if any missing)
-RUN for cmd in pi bd mise bead-review bead-build bead-verify bead-hitl hitl-output-check bead-quality forgejo-sync lizard ruff jscpd lua-language-server lua5.1 luacheck ast-grep rg fd jq shellcheck git; do \
+RUN for cmd in pi bd mise bead-review bead-build bead-verify bead-hitl hitl-output-check bead-quality bead-reset-retry forgejo-sync lizard ruff jscpd lua-language-server lua5.1 luacheck ast-grep rg fd jq shellcheck git; do \
       command -v "$cmd" >/dev/null || { echo "MISSING: $cmd" >&2; exit 1; }; \
     done \
     && bd --version && mise --version && lua-language-server --version
