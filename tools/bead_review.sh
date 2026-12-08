@@ -42,26 +42,38 @@ case "$action" in
     repo_spec="$(sed -n '1p' <<< "$meta")"
     parent="$(sed -n '2p' <<< "$meta")"
     repo_name="$(basename "${repo_spec%.git}")"
-    toplevel="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-    if [[ -n "$toplevel" && "$(basename "$toplevel")" == "$repo_name" ]]; then
-      repo_dir="$toplevel"
-      git -C "$repo_dir" fetch origin --prune >/dev/null 2>&1 || true
-    else
-      repo_dir="./${repo_name}"
-      if [[ -d "${repo_dir}/.git" ]]; then
-        git -C "$repo_dir" fetch origin --prune >/dev/null 2>&1 || true
-      else
-        if [[ "$repo_spec" == http://* || "$repo_spec" == https://* || "$repo_spec" == git@* ]]; then
-          clone_url="$repo_spec"
-        else
-          clone_url="${GIT_REMOTE_BASE:-http://forgejo:3000}/${repo_spec%.git}.git"
-        fi
-        git clone -q "$clone_url" "$repo_dir"
-      fi
+    if [[ -z "$repo_name" || "$repo_name" == "." || "$repo_name" == ".." || "$repo_name" == "/" ]]; then
+      echo "ERROR: invalid repo directory '${repo_name}' from '${repo_spec}'" >&2
+      exit 1
     fi
+    clone_url="$(bead_ws_resolve_clone_url "$repo_spec")"
+    if [[ -z "$clone_url" ]]; then
+      echo "ERROR: cannot resolve clone URL for '${repo_spec}'" >&2
+      exit 1
+    fi
+
+    start_ok=0
+    start_cleanup() {
+      local rc=$?
+      trap - EXIT
+      if [[ "$start_ok" != 1 ]]; then
+        bead_ws_cleanup review "$id" >/dev/null 2>&1 || true
+      fi
+      exit "$rc"
+    }
+    trap start_cleanup EXIT
+
+    ws_dir="$(bead_ws_create review "$id")"
+    repo_dir="${ws_dir}/${repo_name}"
+    git clone -q "$clone_url" "$repo_dir"
 
     if [[ -z "$parent" ]]; then
       parent="$(detect_root_branch "$repo_dir")"
+    fi
+
+    epic_id=""
+    if [[ "$parent" == epic/* ]]; then
+      epic_id="${parent#epic/}"
     fi
 
     is_decomposed_parent=false
@@ -75,6 +87,8 @@ case "$action" in
       else
         git -C "$repo_dir" checkout "$parent" >/dev/null
       fi
+      bead_ws_clone_siblings "$ws_dir" "$repo_dir" "$id" "$epic_id"
+      start_ok=1
       echo "=== [bead-review] DECOMPOSED PARENT VALIDATION (children merged into $parent) ==="
       echo "bead=$id repo=$repo_dir branch=$parent parent=$parent decomposed_parent=true"
       echo ""
@@ -103,6 +117,9 @@ case "$action" in
       echo "PROTOCOL VIOLATION: branch bead/$id does not exist in $repo_dir."
       exit 2
     fi
+
+    bead_ws_clone_siblings "$ws_dir" "$repo_dir" "$id" "$epic_id"
+    start_ok=1
 
     echo "=== [bead-review] CONTEXT ==="
     echo "bead=$id repo=$repo_dir branch=bead/$id parent=$parent"
@@ -190,6 +207,7 @@ case "$action" in
       bd label remove "$id" decomposed-parent || true
       bd close "$id"
       sync_forgejo
+      bead_ws_cleanup review "$id"
       echo "REVIEW PASSED: decomposed parent $id verified on $parent (commit=${sha}) and closed."
       exit 0
     fi
@@ -207,6 +225,7 @@ case "$action" in
     bd label remove "$id" needs-review || true
     bd close "$id"
     sync_forgejo
+    bead_ws_cleanup review "$id"
     echo "REVIEW PASSED: $id merged into $parent (commit=${sha}) and closed."
     ;;
 
