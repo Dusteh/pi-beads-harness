@@ -361,6 +361,85 @@ class SiblingCloneTest(unittest.TestCase):
         )
         self.assertNotEqual(p.returncode, 0)
 
+    def test_target_dir_matches_helper_success_and_failure(self):
+        real_root = os.path.realpath(self.ws_root)
+        valid_dir = os.path.join(real_root, "bead-ws-build-gm-1-ABC123")
+        os.makedirs(valid_dir)
+        p_ok = run_bash(
+            f'source "{WS_LIB}" && _bead_ws_target_dir_matches "{real_root}" "bead-ws-build-gm-1-" "{valid_dir}"',
+            env=self.env,
+        )
+        self.assertEqual(p_ok.returncode, 0, p_ok.stderr)
+
+        regular_file = os.path.join(real_root, "bead-ws-build-gm-1-FILE")
+        with open(regular_file, "w") as fh:
+            fh.write("not a dir\n")
+        p_file = run_bash(
+            f'source "{WS_LIB}" && _bead_ws_target_dir_matches "{real_root}" "bead-ws-build-gm-1-" "{regular_file}"',
+            env=self.env,
+        )
+        self.assertNotEqual(p_file.returncode, 0)
+
+    def test_read_harness_siblings_and_dedup_helpers(self):
+        cfg_path = os.path.join(self.tmp, "valid-harness.json")
+        with open(cfg_path, "w") as fh:
+            json.dump(
+                {
+                    "sibling_repos": [
+                        {"repo": "org/sib-epic", "dir": "custom-sib", "branch": "epic/ep-1"},
+                        "org/sib-default",
+                    ]
+                },
+                fh,
+            )
+        p_read = run_bash(
+            f'source "{WS_LIB}" && _bead_ws_read_harness_siblings "{cfg_path}"',
+            env=self.env,
+        )
+        self.assertEqual(p_read.returncode, 0, p_read.stderr)
+        self.assertEqual(
+            p_read.stdout.splitlines(),
+            ["org/sib-epic\tcustom-sib\tepic/ep-1", "org/sib-default\t\t"],
+        )
+
+        # Invalid schema: sibling_repos must be a JSON array
+        bad_cfg = os.path.join(self.tmp, "bad-harness.json")
+        with open(bad_cfg, "w") as fh:
+            json.dump({"sibling_repos": "not-a-list"}, fh)
+        p_bad = run_bash(
+            f'source "{WS_LIB}" && _bead_ws_read_harness_siblings "{bad_cfg}"',
+            env=self.env,
+        )
+        self.assertNotEqual(p_bad.returncode, 0)
+
+        # Dedup helper keeps first occurrence per basename
+        dedup_in = "org/sib-default\t\t\norg/sib-default.git\t\t\norg/sib-epic\tcustom-sib\tepic/ep-1\n"
+        p_dedup = run_bash(
+            f'source "{WS_LIB}" && printf %s "{dedup_in}" | _bead_ws_dedup_siblings',
+            env=self.env,
+        )
+        self.assertEqual(p_dedup.returncode, 0, p_dedup.stderr)
+        self.assertEqual(
+            p_dedup.stdout.splitlines(),
+            ["org/sib-default\t\t", "org/sib-epic\tcustom-sib\tepic/ep-1"],
+        )
+
+    def test_checkout_sibling_branch_helper_success_and_missing_branch(self):
+        clone_dir = os.path.join(self.tmp, "sib-checkout-test")
+        subprocess.run(["git", "clone", "-q", self.sib_epic_bare, clone_dir], check=True)
+        p_ok = run_bash(
+            f'source "{WS_LIB}" && _bead_ws_checkout_sibling_branch "{clone_dir}" "" "epic/ep-1"',
+            env=self.env,
+        )
+        self.assertEqual(p_ok.returncode, 0, p_ok.stderr)
+        self.assertEqual(self._branch_of(clone_dir), "epic/ep-1")
+
+        p_missing = run_bash(
+            f'source "{WS_LIB}" && _bead_ws_checkout_sibling_branch "{clone_dir}" "" "no-such-branch"',
+            env=self.env,
+        )
+        self.assertNotEqual(p_missing.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
