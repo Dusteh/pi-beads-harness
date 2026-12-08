@@ -1,4 +1,5 @@
-"""Unit tests for ephemeral workspace & sibling provisioning in bead-build and bead-verify."""
+"""Unit tests for ephemeral workspace & sibling provisioning
+in bead-build and bead-verify."""
 
 import json
 import os
@@ -155,7 +156,10 @@ class BeadBuildWorkspaceTest(unittest.TestCase):
         self.write_bead_meta(
             bead_id,
             "org/app",
-            'test -f ../sibling/SIBLING_MARKER && grep -q "from-sibling" ../sibling/SIBLING_MARKER',
+            (
+                "test -f ../sibling/SIBLING_MARKER "
+                '&& grep -q "from-sibling" ../sibling/SIBLING_MARKER'
+            ),
         )
 
         # 1. bead-build start creates isolated workspace + clones app & sibling
@@ -180,7 +184,9 @@ class BeadBuildWorkspaceTest(unittest.TestCase):
         self.assertEqual(os.path.dirname(ws_dir), os.path.realpath(self.ws_root))
         self.assertTrue(os.path.basename(ws_dir).startswith(f"bead-ws-build-{bead_id}-"))
         self.assertEqual(os.path.basename(repo_dir), "app")
-        self.assertTrue(os.path.isfile(os.path.join(ws_dir, "sibling", "SIBLING_MARKER")))
+        self.assertTrue(
+            os.path.isfile(os.path.join(ws_dir, "sibling", "SIBLING_MARKER"))
+        )
         # Work dir itself stays clean (no ./app clone created in cwd).
         self.assertFalse(os.path.exists(os.path.join(self.work_dir, "app")))
 
@@ -196,7 +202,8 @@ class BeadBuildWorkspaceTest(unittest.TestCase):
         self.assertEqual(p_verify.returncode, 0, p_verify.stdout + p_verify.stderr)
         self.assertIn(f"cwd={repo_dir}", p_verify.stdout)
 
-        # 3. Make a change in <ws>/app and submit; pushes to bare origin and deletes workspace
+        # 3. Make a change in <ws>/app and submit; pushes to bare origin
+        #    and deletes workspace
         with open(os.path.join(repo_dir, "feature.txt"), "w", encoding="utf-8") as fh:
             fh.write("implemented\n")
         git_run(repo_dir, "config", "user.name", "Builder")
@@ -226,7 +233,13 @@ class BeadBuildWorkspaceTest(unittest.TestCase):
 
         # Verify commit was pushed to bare origin on bead/<id>
         p_show = subprocess.run(
-            ["git", "--git-dir", app_bare, "show", f"refs/heads/bead/{bead_id}:feature.txt"],
+            [
+                "git",
+                "--git-dir",
+                app_bare,
+                "show",
+                f"refs/heads/bead/{bead_id}:feature.txt",
+            ],
             check=False,
             capture_output=True,
             text=True,
@@ -245,7 +258,9 @@ class BeadBuildWorkspaceTest(unittest.TestCase):
             app_bare,
             {
                 "README.md": "app\n",
-                ".pi-harness.json": json.dumps({"sibling_repos": ["org/does-not-exist"]}),
+                ".pi-harness.json": json.dumps(
+                    {"sibling_repos": ["org/does-not-exist"]}
+                ),
             },
         )
         self.write_bead_meta(bead_id, "org/broken-app", "true")
@@ -266,7 +281,10 @@ class BeadBuildWorkspaceTest(unittest.TestCase):
             calls = fh.read().splitlines()
         self.assertIn(f"label remove {bead_id} in-progress", calls)
         self.assertTrue(
-            any(c.startswith(f"comment {bead_id} BLOCKED: start failed:") for c in calls),
+            any(
+                c.startswith(f"comment {bead_id} BLOCKED: start failed:")
+                for c in calls
+            ),
             calls,
         )
 
@@ -275,7 +293,8 @@ class BeadBuildWorkspaceTest(unittest.TestCase):
         local_repo = os.path.join(self.work_dir, "local-app")
         os.makedirs(local_repo)
         git_run(local_repo, "init", "-q", "-b", "base")
-        with open(os.path.join(local_repo, "LOCAL_MARKER"), "w", encoding="utf-8") as fh:
+        marker_path = os.path.join(local_repo, "LOCAL_MARKER")
+        with open(marker_path, "w", encoding="utf-8") as fh:
             fh.write("ok\n")
         git_run(local_repo, "add", ".")
         git_run(local_repo, "commit", "-q", "-m", "init")

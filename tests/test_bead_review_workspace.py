@@ -1,4 +1,5 @@
-"""Unit tests for fresh ephemeral workspace, sibling cloning, and cleanup in bead-review."""
+"""Unit tests for fresh ephemeral workspace, sibling cloning,
+and cleanup in bead-review."""
 
 import json
 import os
@@ -162,7 +163,9 @@ class BeadReviewWorkspaceTest(unittest.TestCase):
         self.env.pop("GIT_ORG", None)
         self.env.pop("GIT_USER", None)
 
-    def write_bead_meta(self, bead_id, repo_spec, verify_cmd, parent_branch="epic/ep-1", hitl="none"):
+    def write_bead_meta(
+        self, bead_id, repo_spec, verify_cmd, parent_branch="epic/ep-1", hitl="none"
+    ):
         payload = [
             {
                 "id": bead_id,
@@ -220,7 +223,11 @@ class BeadReviewWorkspaceTest(unittest.TestCase):
         self.write_bead_meta(
             bead_id,
             "org/app",
-            'test ! -e STALE_MARKER && grep -q "fresh-from-origin" feature.txt && grep -q "from-sibling" ../sibling/SIBLING_MARKER',
+            (
+                "test ! -e STALE_MARKER "
+                '&& grep -q "fresh-from-origin" feature.txt '
+                '&& grep -q "from-sibling" ../sibling/SIBLING_MARKER'
+            ),
         )
 
         p_start = self.run_review("start", bead_id)
@@ -233,7 +240,9 @@ class BeadReviewWorkspaceTest(unittest.TestCase):
         self.assertTrue(os.path.basename(ws_dir).startswith(f"bead-ws-review-{bead_id}-"))
         self.assertEqual(os.path.basename(repo_dir), "app")
         self.assertNotEqual(os.path.realpath(repo_dir), os.path.realpath(stale_dir))
-        self.assertTrue(os.path.isfile(os.path.join(ws_dir, "sibling", "SIBLING_MARKER")))
+        self.assertTrue(
+            os.path.isfile(os.path.join(ws_dir, "sibling", "SIBLING_MARKER"))
+        )
         self.assertFalse(os.path.exists(os.path.join(repo_dir, "STALE_MARKER")))
         self.assertTrue(os.path.isfile(os.path.join(stale_dir, "STALE_MARKER")))
 
@@ -277,10 +286,18 @@ class BeadReviewWorkspaceTest(unittest.TestCase):
         self.assertTrue(os.path.isdir(ws_dir))
 
         p_hitl = self.run_review(
-            "hitl", bead_id, repo_dir, "epic/ep-1", "Needs manual check", "--steps", "1. Inspect ui.txt"
+            "hitl",
+            bead_id,
+            repo_dir,
+            "epic/ep-1",
+            "Needs manual check",
+            "--steps",
+            "1. Inspect ui.txt",
         )
         self.assertEqual(p_hitl.returncode, 0, p_hitl.stdout + p_hitl.stderr)
-        self.assertFalse(os.path.exists(ws_dir), f"workspace not cleaned up on hitl: {ws_dir}")
+        self.assertFalse(
+            os.path.exists(ws_dir), f"workspace not cleaned up on hitl: {ws_dir}"
+        )
         self.assertEqual(os.listdir(self.ws_root), [])
 
     def test_fail_cleans_up_review_workspace(self):
@@ -306,7 +323,9 @@ class BeadReviewWorkspaceTest(unittest.TestCase):
 
         p_fail = self.run_review("fail", bead_id, repo_dir, "Broken behavior", "bug-1")
         self.assertEqual(p_fail.returncode, 0, p_fail.stdout + p_fail.stderr)
-        self.assertFalse(os.path.exists(ws_dir), f"workspace not cleaned up on fail: {ws_dir}")
+        self.assertFalse(
+            os.path.exists(ws_dir), f"workspace not cleaned up on fail: {ws_dir}"
+        )
         self.assertEqual(os.listdir(self.ws_root), [])
 
     def test_start_failure_cleans_up_workspace_on_missing_branch(self):
