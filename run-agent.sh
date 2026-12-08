@@ -3,8 +3,21 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-BEADS_DB_ARG=""
-BEADS_PREFIX_ARG=""
+read_dotenv_var() {
+  local key="$1"
+  local env_file="$SCRIPT_DIR/.env"
+  [[ -f "$env_file" ]] || return 0
+  grep -E "^[[:space:]]*${key}=" "$env_file" | tail -n 1 | cut -d= -f2- | tr -d '[:space:]"'\''' || true
+}
+
+BEADS_DB_ARG="${BEADS_DB:-}"
+BEADS_PREFIX_ARG="${BEADS_PREFIX:-}"
+if [[ -z "$BEADS_DB_ARG" ]]; then
+  BEADS_DB_ARG="$(read_dotenv_var BEADS_DB)"
+fi
+if [[ -z "$BEADS_PREFIX_ARG" ]]; then
+  BEADS_PREFIX_ARG="$(read_dotenv_var BEADS_PREFIX)"
+fi
 BEAD_ID_ARG=""
 REPO_ARG=""
 EXTRA_CMD=()
@@ -28,6 +41,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     -h|--help)
       echo "Usage: $0 [--db <beads-db>] [--prefix <issue-prefix>] [--bead <bead-id>] [--repo <owner/repo>] [-- <pi args...>]"
+      echo "BEADS_DB and BEADS_PREFIX default from .env or the environment (--db / --prefix take precedence)."
       exit 0
       ;;
     --)
@@ -41,6 +55,14 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+missing_vars=()
+[[ -z "$BEADS_DB_ARG" ]] && missing_vars+=("BEADS_DB (--db)")
+[[ -z "$BEADS_PREFIX_ARG" ]] && missing_vars+=("BEADS_PREFIX (--prefix)")
+if [[ ${#missing_vars[@]} -gt 0 ]]; then
+  echo "Error: missing required configuration: ${missing_vars[*]}. Set BEADS_DB and BEADS_PREFIX in $SCRIPT_DIR/.env (or environment), or pass --db and --prefix." >&2
+  exit 1
+fi
 
 cd "$SCRIPT_DIR"
 mkdir -p "$SCRIPT_DIR/logs/sessions"
