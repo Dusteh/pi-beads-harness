@@ -76,6 +76,8 @@ fi
 _bead_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/bead_common.sh disable=SC1091
 source "${_bead_dir}/lib/bead_common.sh"
+# shellcheck source=lib/bead_workspace.sh disable=SC1091
+source "${_bead_dir}/lib/bead_workspace.sh"
 
 labels="$(bd label list "$id" 2>/dev/null || true)"
 if ! grep -qw "needs-hitl" <<< "$labels"; then
@@ -97,9 +99,10 @@ target_files="$(read_meta target_files)"
 verify_cmd="$(read_meta verify_cmd)"
 
 TMP_CLONE_DIR=""
+RESOLVED_REPO_DIR=""
 cleanup_tmp() {
   if [[ -n "$TMP_CLONE_DIR" && -d "$TMP_CLONE_DIR" ]]; then
-    rm -rf "$TMP_CLONE_DIR"
+    rm -rf -- "$TMP_CLONE_DIR"
   fi
 }
 trap cleanup_tmp EXIT
@@ -108,34 +111,27 @@ resolve_repo_dir() {
   local spec="$1"
   local repo_name
   repo_name="$(basename "${spec%.git}")"
-  if [[ -n "$repo_name" && -d "./${repo_name}/.git" ]]; then
-    git -C "./${repo_name}" fetch origin --prune >/dev/null 2>&1 || true
-    echo "./${repo_name}"
-    return 0
+  if [[ -z "$spec" || -z "$repo_name" || "$repo_name" == "." || "$repo_name" == ".." || "$repo_name" == "/" ]]; then
+    echo "ERROR: cannot resolve Repo: '${spec}' for bead ${id}" >&2
+    return 1
   fi
 
   local clone_url=""
-  if [[ "$spec" == http://* || "$spec" == https://* || "$spec" == git@* ]]; then
-    clone_url="$spec"
-  elif [[ "$spec" == */* ]]; then
-    clone_url="${GIT_REMOTE_BASE:-http://forgejo:3000}/${spec%.git}.git"
-  elif [[ -n "${GIT_ORG:-${GIT_USER:-}}" && -n "$spec" ]]; then
-    clone_url="${GIT_REMOTE_BASE:-http://forgejo:3000}/${GIT_ORG:-${GIT_USER}}/${spec%.git}.git"
-  fi
-
+  clone_url="$(bead_ws_resolve_clone_url "$spec")"
   if [[ -z "$clone_url" ]]; then
     echo "ERROR: cannot resolve Repo: '${spec}' for bead ${id}" >&2
     return 1
   fi
 
-  TMP_CLONE_DIR="$(mktemp -d)"
+  TMP_CLONE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/bead-hitl-XXXXXX")"
   git clone -q "$clone_url" "${TMP_CLONE_DIR}/${repo_name}"
-  echo "${TMP_CLONE_DIR}/${repo_name}"
+  RESOLVED_REPO_DIR="${TMP_CLONE_DIR}/${repo_name}"
 }
 
 case "$action" in
   pass)
-    repo_dir="$(resolve_repo_dir "$repo_spec")"
+    resolve_repo_dir "$repo_spec"
+    repo_dir="$RESOLVED_REPO_DIR"
     if [[ -z "$parent_branch" ]]; then
       parent_branch="$(detect_root_branch "$repo_dir")"
     fi
