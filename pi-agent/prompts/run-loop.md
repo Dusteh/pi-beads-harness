@@ -38,4 +38,5 @@ Repeat for `cycle = 1 .. ${1:-10}`:
 4. **Final Report:**
    - Run `bead-orch report && bd status`.
    - Print a concise table of every cycle completed and the exact stop reason.
-   - From `bead-orch report`, print a prominent **`ACTION NEEDED (HITL)`** section listing any `needs_hitl` beads (with their `manual_test` steps and `/hitl <id> pass|fail`) and any `upcoming_hitl` beads.
+   - From `bead-orch report`, print a prominent **`ACTION NEEDED (HITL)`** section **ONLY** for `needs_hitl` beads actually labeled `needs-hitl` (with a reviewer-posted HITL comment), printing their actionable steps from the reviewer-posted HITL comment and `/hitl <id> pass|fail`.
+   - List any unbuilt/in-queue `upcoming_hitl` (`hitl-required`) beads separately under **`Upcoming (not yet ready for HITL — still in build/review queue)`** (IDs/titles only—without dumping pre-filled steps or suggesting `/hitl`).

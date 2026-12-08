@@ -32,4 +32,6 @@ Coordinate **one single-phase cycle** using **`bead-orch`**. Run **at most ONE s
 
 4. **Report & stop:**
    - Run `bead-orch report`.
-   - Report the single-phase outcome (`ready_for_review`, `passed`, `needs_hitl`, `failed_with_defect`, or `hygiene`), list any `needs_hitl` / `upcoming_hitl` beads, and **stop**.
+   - Report the single-phase outcome (`ready_for_review`, `passed`, `needs_hitl`, `failed_with_defect`, or `hygiene`).
+   - From `bead-orch report`, print an **`ACTION NEEDED (HITL)`** section **ONLY** for `needs_hitl` beads actually labeled `needs-hitl` (with a reviewer-posted HITL comment), printing their actionable steps from the reviewer-posted HITL comment and `/hitl <id> pass|fail`.
+   - List any unbuilt/in-queue `upcoming_hitl` (`hitl-required`) beads separately under **`Upcoming (not yet ready for HITL — still in build/review queue)`** (IDs/titles only—without dumping pre-filled steps or suggesting `/hitl`), then **stop**.
