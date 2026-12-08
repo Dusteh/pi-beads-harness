@@ -1,4 +1,6 @@
-"""Unit tests for fresh ephemeral cloning in bead_hitl.sh and workspace cleanup in bead_reset_retry.sh."""
+"""Unit tests for fresh ephemeral cloning in bead_hitl.sh
+and workspace cleanup in bead_reset_retry.sh.
+"""
 
 import json
 import os
@@ -215,12 +217,20 @@ class BeadHitlFreshCloneTest(_WorkspaceTestBase):
         # Verify origin epic/ep1 received the merge and origin bead/ep1.i.1 was deleted.
         show_feature = git(self.bare, "show", "epic/ep1:feature.txt").stdout
         self.assertEqual(show_feature, "from-origin\n")
-        refs = git(self.bare, "for-each-ref", "--format=%(refname:short)").stdout.splitlines()
+        refs = git(
+            self.bare, "for-each-ref", "--format=%(refname:short)"
+        ).stdout.splitlines()
         self.assertNotIn("bead/ep1.i.1", refs)
 
         # Verify local checkout was completely untouched.
-        self.assertEqual(git(local_repo, "rev-parse", "HEAD").stdout.strip(), local_head_before)
-        self.assertEqual(git(local_repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "base")
+        self.assertEqual(
+            git(local_repo, "rev-parse", "HEAD").stdout.strip(),
+            local_head_before,
+        )
+        self.assertEqual(
+            git(local_repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(),
+            "base",
+        )
         self.assertTrue(os.path.exists(dirty_file))
 
         # Verify TMP_CLONE_DIR was cleaned up on exit trap.
@@ -359,7 +369,10 @@ class BeadResetRetryWorkspaceTest(_WorkspaceTestBase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertFalse(os.path.exists(ws_dir))
         self.assertFalse(os.path.exists(state_file))
-        self.assertEqual(git(local_repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "epic/ep2")
+        self.assertEqual(
+            git(local_repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(),
+            "epic/ep2",
+        )
         self.assertEqual(git(local_repo, "status", "--porcelain").stdout.strip(), "")
         self.assertIn("label remove ep2.i.2 in-progress", calls)
 
