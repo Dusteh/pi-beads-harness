@@ -9,6 +9,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 HITL_PROMPT_PATH = REPO_ROOT / "pi-agent" / "prompts" / "hitl.md"
 PLANNER_AGENT_PATH = REPO_ROOT / "pi-agent" / "agents" / "planner.md"
 PLAN_LOOP_PROMPT_PATH = REPO_ROOT / "pi-agent" / "prompts" / "plan-loop.md"
+RUN_LOOP_PROMPT_PATH = REPO_ROOT / "pi-agent" / "prompts" / "run-loop.md"
+RUN_CYCLE_PROMPT_PATH = REPO_ROOT / "pi-agent" / "prompts" / "run-cycle.md"
 
 EXPECTED_ARGUMENT_HINT = "<bead-id> <pass|fail|retry|review|decompose> [notes]"
 EXPECTED_CLI_INVOCATION = 'bead-hitl "$2" "$1" -- ${@:3}'
@@ -26,6 +28,24 @@ STEP_BY_STEP_HITL_WORK_RE = re.compile(
 )
 LEGACY_MANUAL_TEST_STEPS_RE = re.compile(
     r"Manual test \(HITL\):[^\n]*step-by-step instructions", re.IGNORECASE
+)
+
+UPCOMING_HITL_LABEL = "Upcoming (not yet ready for HITL — still in build/review queue)"
+REVIEWER_POSTED_HITL_COMMENT_RE = re.compile(
+    r"reviewer-posted\s+HITL\s+comment", re.IGNORECASE
+)
+ACTION_NEEDED_ONLY_RE = re.compile(
+    r"ACTION NEEDED \(HITL\)[^\n]*\bONLY\b", re.IGNORECASE
+)
+NO_PREFILLED_STEPS_RE = re.compile(
+    r"(?:without|never|do\s+not)[^\n]*pre-filled\s+steps", re.IGNORECASE
+)
+NO_SUGGEST_HITL_RE = re.compile(
+    r"(?:without|never|do\s+not)[^\n]*suggesting\s+`?/hitl`?", re.IGNORECASE
+)
+LEGACY_COMBINED_HITL_LIST_RE = re.compile(
+    r"list(?:ing)?\s+any\s+`needs_hitl`\s*(?:/|beads[^\n]*and\s+any)\s*`upcoming_hitl`",
+    re.IGNORECASE,
 )
 
 
@@ -144,6 +164,64 @@ def validate_planner_hitl_contract(text: str) -> tuple[dict[str, str], str]:
     if "needs-hitl" not in body:
         raise ValueError(
             "Missing 'needs-hitl' transition context for reviewer-posted HITL instructions"
+        )
+
+    return meta, body
+
+
+def validate_hitl_reporting_prompt(text: str) -> tuple[dict[str, str], str]:
+    """Validate run-loop.md / run-cycle.md ACTION NEEDED (HITL) reporting rules."""
+    meta, body = parse_frontmatter(text)
+
+    if not meta.get("description"):
+        raise ValueError("Frontmatter missing non-empty 'description'")
+
+    if LEGACY_COMBINED_HITL_LIST_RE.search(body):
+        raise ValueError(
+            "Prompt must not lump needs_hitl and upcoming_hitl together in one list"
+        )
+
+    if "ACTION NEEDED (HITL)" not in body:
+        raise ValueError("Prompt missing 'ACTION NEEDED (HITL)' section")
+
+    if not ACTION_NEEDED_ONLY_RE.search(body):
+        raise ValueError(
+            "Prompt must explicitly restrict 'ACTION NEEDED (HITL)' with ONLY"
+        )
+
+    if "needs-hitl" not in body or "needs_hitl" not in body:
+        raise ValueError(
+            "Prompt must reference both 'needs_hitl' report entries and 'needs-hitl' label"
+        )
+
+    if not REVIEWER_POSTED_HITL_COMMENT_RE.search(body):
+        raise ValueError(
+            "Prompt must require a reviewer-posted HITL comment for ACTION NEEDED (HITL)"
+        )
+
+    if "/hitl <id> pass|fail" not in body:
+        raise ValueError(
+            "Prompt must include '/hitl <id> pass|fail' for needs-hitl beads"
+        )
+
+    if "upcoming_hitl" not in body or "hitl-required" not in body:
+        raise ValueError(
+            "Prompt must reference 'upcoming_hitl' and 'hitl-required' beads separately"
+        )
+
+    if UPCOMING_HITL_LABEL not in body:
+        raise ValueError(
+            f"Prompt missing required upcoming section label: {UPCOMING_HITL_LABEL!r}"
+        )
+
+    if not NO_PREFILLED_STEPS_RE.search(body):
+        raise ValueError(
+            "Prompt must forbid dumping pre-filled steps for upcoming_hitl beads"
+        )
+
+    if not NO_SUGGEST_HITL_RE.search(body):
+        raise ValueError(
+            "Prompt must forbid suggesting '/hitl' for upcoming_hitl beads"
         )
 
     return meta, body
@@ -289,6 +367,85 @@ class TestPlannerHitlContract(unittest.TestCase):
         )
         text = PLAN_LOOP_PROMPT_PATH.read_text(encoding="utf-8")
         validate_planner_hitl_contract(text)
+
+
+class TestHitlReportingPromptEdgeCases(unittest.TestCase):
+    """Negative / edge-case tests for run-loop / run-cycle HITL reporting validation."""
+
+    VALID_SAMPLE = (
+        "---\n"
+        'description: "Run loop reporting"\n'
+        "---\n"
+        "- From `bead-orch report`, print **`ACTION NEEDED (HITL)`** ONLY for "
+        "`needs_hitl` beads actually labeled `needs-hitl` (with a reviewer-posted "
+        "HITL comment), including their actionable steps and `/hitl <id> pass|fail`.\n"
+        "- List any unbuilt/in-queue `upcoming_hitl` (`hitl-required`) beads "
+        f"separately under **`{UPCOMING_HITL_LABEL}`** without dumping "
+        "pre-filled steps or suggesting `/hitl`.\n"
+    )
+
+    def test_valid_sample_passes(self) -> None:
+        meta, _ = validate_hitl_reporting_prompt(self.VALID_SAMPLE)
+        self.assertEqual(meta["description"], "Run loop reporting")
+
+    def test_missing_action_needed_only_raises(self) -> None:
+        sample = self.VALID_SAMPLE.replace("ONLY ", "")
+        with self.assertRaises(ValueError):
+            validate_hitl_reporting_prompt(sample)
+
+    def test_missing_reviewer_posted_comment_raises(self) -> None:
+        sample = self.VALID_SAMPLE.replace("reviewer-posted HITL comment", "notes")
+        with self.assertRaises(ValueError):
+            validate_hitl_reporting_prompt(sample)
+
+    def test_missing_upcoming_label_raises(self) -> None:
+        sample = self.VALID_SAMPLE.replace(UPCOMING_HITL_LABEL, "Upcoming HITL")
+        with self.assertRaises(ValueError):
+            validate_hitl_reporting_prompt(sample)
+
+    def test_missing_no_prefilled_steps_raises(self) -> None:
+        sample = self.VALID_SAMPLE.replace(
+            "without dumping pre-filled steps or suggesting `/hitl`",
+            "without suggesting `/hitl`",
+        )
+        with self.assertRaises(ValueError):
+            validate_hitl_reporting_prompt(sample)
+
+    def test_missing_no_suggest_hitl_raises(self) -> None:
+        sample = self.VALID_SAMPLE.replace(
+            "without dumping pre-filled steps or suggesting `/hitl`",
+            "without dumping pre-filled steps",
+        )
+        with self.assertRaises(ValueError):
+            validate_hitl_reporting_prompt(sample)
+
+    def test_legacy_combined_list_raises(self) -> None:
+        sample = (
+            self.VALID_SAMPLE
+            + "- list any `needs_hitl` / `upcoming_hitl` beads\n"
+        )
+        with self.assertRaises(ValueError):
+            validate_hitl_reporting_prompt(sample)
+
+
+class TestHitlReportingPrompts(unittest.TestCase):
+    """Validate pi-agent/prompts/run-loop.md and pi-agent/prompts/run-cycle.md."""
+
+    def test_run_loop_prompt_restricts_action_needed_to_needs_hitl(self) -> None:
+        self.assertTrue(
+            RUN_LOOP_PROMPT_PATH.is_file(),
+            f"Missing prompt file: {RUN_LOOP_PROMPT_PATH}",
+        )
+        text = RUN_LOOP_PROMPT_PATH.read_text(encoding="utf-8")
+        validate_hitl_reporting_prompt(text)
+
+    def test_run_cycle_prompt_restricts_action_needed_to_needs_hitl(self) -> None:
+        self.assertTrue(
+            RUN_CYCLE_PROMPT_PATH.is_file(),
+            f"Missing prompt file: {RUN_CYCLE_PROMPT_PATH}",
+        )
+        text = RUN_CYCLE_PROMPT_PATH.read_text(encoding="utf-8")
+        validate_hitl_reporting_prompt(text)
 
 
 if __name__ == "__main__":
