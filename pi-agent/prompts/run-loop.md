@@ -1,49 +1,41 @@
 ---
-description: "Continuously run sequential build -> review cycles until no workable bugs, reviews, or tasks remain (with safety circuit-breakers)"
+description: "Continuously run deterministic sequential build -> review cycles via bead-orch until no workable beads remain (with safety circuit-breakers)"
 argument-hint: "[max-cycles=10]"
 ---
-Run sequential build → review cycles continuously until the queue has **no workable beads left** (or a safety circuit-breaker trips). Run subagents **one at a time** (never in parallel—the local GPU runs `--parallel 1`), and **never batch dependent steps** (e.g. `builder` → label check → `reviewer`) into one message/turn since parallel tool calls execute concurrently. **Do not `read` project source or test files in this coordinator session.** **Never pass a `session` parameter when calling `builder` or `reviewer`** (omitting `session` guarantees a strictly fresh, ephemeral context every call).
+Run sequential build → review cycles continuously using the deterministic **`bead-orch`** control-plane CLI until the queue drains or a safety circuit-breaker trips.
+
+**Hard orchestrator rules (non-negotiable):**
+- Run subagents **one at a time** (never in parallel) and **never batch dependent steps** (`bead-orch next` → `subagent` → `bead-orch post-*`) into one turn.
+- **Never** `read` project source/test files, **never** run raw `git add`/`git commit` in project repos, and **never** manually replicate a failing harness CLI (`bead-orch`, `bead-hitl`, `bead-build`, `bead-review`) by hand—if a harness tool fails, **STOP immediately** and report the exact error.
+- **Never pass a `session` parameter** when calling `builder`, `reviewer`, or `hygiene` (omitting `session` guarantees a fresh ephemeral context every call).
 
 Max cycles for this run: `${1:-10}`
 
 Repeat for `cycle = 1 .. ${1:-10}`:
 
-1. **Pre-flight check:**
-   - Run `bd list --label in-progress`. If any bead is labeled `in-progress`, **STOP immediately** (orphaned build) and ask the user how to proceed.
+1. **Deterministic pre-flight & next action (SINGLE bash call):**
+   - Run `bead-orch next`.
+   - Inspect the returned JSON `action`:
+     - **`stop`**: **STOP immediately** and go to **Step 4 (Final Report)** with `reason` (`orphaned_in_progress`, `dirty_worktree`, `queue_drained`, or `error`) and any `orphans` / `dirty_files` details. Do not auto-mutate orphaned `in-progress` beads or dirty worktrees without asking the user.
+     - **`build`**: Go to **Step 2 (Build → Review)** with `bead_id` and `prompt`.
+     - **`review`**: Go to **Step 3 (Review)** with `bead_id` and `prompt`.
+     - **`hygiene`**: Delegate `bead_id` (the completed epic) to **`hygiene`** (ephemeral) using `prompt`, then record the outcome and continue to the next cycle (if hygiene filed chore beads, the next `bead-orch next` will pick them up automatically).
 
-2. **Select next workable item (strict priority order):**
-   - **Priority 1 — Open unbuilt `bug` beads:**
-     Run `bd ready --type bug --exclude-label=in-progress,needs-review,needs-hitl,needs-plan`.
-     If non-empty, pick the highest-priority `bug` → go to **Step 3 (Build → Review)**.
-   - **Priority 2 — Unblocked `needs-review` beads:**
-     Run `bd ready --label needs-review`.
-     If non-empty, pick the highest-priority bead `<id>`, sanity-check `bd comments <id>` (if it is a brand-new `bug` with no `READY FOR REVIEW:` comment, run `bd label remove <id> needs-review` and send it to **Step 3** instead); otherwise delegate `<id>` directly to **`reviewer`** (ephemeral) and jump to **Step 5**.
-   - **Priority 3 — Open unbuilt `task` beads:**
-     Run `bd ready --type task --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose,external,chore`.
-     If non-empty, pick the highest-priority `task` → go to **Step 3 (Build → Review)**.
-   - **Priority 4 — Fallback `chore` beads (ONLY when Priorities 1–3 are all empty):**
-     Run `bd ready --type chore --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose,external` and `bd ready --label chore --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose,external`.
-     If non-empty, deterministically pick the highest-priority `chore` → go to **Step 3 (Build → Review)**. Never stop early while ready chores remain.
-   - **Done condition:** Only when all four queues (`bug`, `needs-review`, `task`, `chore`) are empty, **exit the loop** and go to **Step 6 (Final Report)**.
+2. **Build phase & deterministic handoff verification:**
+   - Delegate to **`builder`** (ephemeral) with the exact `prompt` returned by `bead-orch next`.
+   - Run `bead-orch post-build <bead_id>`.
+   - Inspect returned JSON `status`:
+     - **`ready_for_review`**: Proceed to **Step 3 (Review)** for `<bead_id>`.
+     - **`blocked`** or **`protocol_violation`**: **STOP immediately** (do NOT commit WIP changes or file ad-hoc blocker beads from the orchestrator) and go to **Step 4 (Final Report)** with `blocked_reason` / `reason`.
 
-3. **Dirty-tree check & Build:**
-   - Check `Repo:` via `bd show <id>`. If `<repo>` is already cloned locally, run `git -C <repo> status --short`. If dirty, **STOP immediately** and ask the user how to handle uncommitted changes.
-   - Delegate `<id>` to **`builder`** (ephemeral).
-   - **Circuit-breaker & out-of-scope `BLOCKED` runbook:**
-     - If `builder` reports `BLOCKED` due to an out-of-scope defect/prerequisite in untouched code: push the WIP `bead/<id>` branch, file an atomic P0 `bug` bead under the parent epic with `Base branch: bead/<id>`, wire `bd dep add <id> <bug-id>`, remove `in-progress` from `<id>`, and continue to the next cycle (the P0 bug will run first).
-     - For any other `BLOCKED` (2-strike failure, missing tooling, unresolvable ambiguity), **STOP immediately** and go to Step 6.
-   - **Verify handoff (use exact label/JSON commands only):** Run `bd label list <id>` (or `bd show <id> --json`)—never splice `head`/`tail` across multiple `bd` outputs. If `needs-review` is missing or `in-progress` is still present, **STOP immediately** with `BUILDER PROTOCOL VIOLATION` and go to Step 6.
+3. **Review phase & deterministic outcome verification:**
+   - **Circuit-breaker:** If the **same** `<bead_id>` has already returned `failed_with_defect` twice in this `/run-loop` run, **STOP immediately** and go to **Step 4 (Final Report)**.
+   - Delegate to **`reviewer`** (ephemeral) with `Review bead <bead_id> (Repo: <repo>, local dir: <local_dir>) following the reviewer merge-gate workflow (bead-review start -> evaluate 4 criteria -> bead-review pass|hitl|fail).` (or the `prompt` from `bead-orch next` when dispatched directly to review).
+   - Run `bead-orch post-review <bead_id>` (this validates the `bd` state transition AND runs scoped `forgejo-sync push --repo <repo>`).
+   - If `outcome == "protocol_violation"`, **STOP immediately** and go to **Step 4 (Final Report)**.
+   - Record a 1-line cycle summary (`cycle #`, `bead_id`, `outcome`) and proceed to the next iteration.
 
-4. **Review:**
-   - Delegate `<id>` to **`reviewer`** (ephemeral, fresh context).
-   - **Circuit-breaker:** If the **same** bead ID has already failed review twice in this `/run-loop` run, **STOP immediately** to prevent an infinite rework loop and go to Step 6.
-
-5. **Sync & continue:**
-   - If `forgejo-sync` is installed, run `forgejo-sync push` so Forgejo's Issues tab updates after each cycle.
-   - Record a 1-line summary of this cycle (`cycle #`, `bead ID`, `outcome`) and proceed to the next iteration.
-
-6. **Final Report:**
-   - Print a concise table/list of every cycle completed and why the loop stopped (`Queue drained`, `Max cycles reached`, `BLOCKED`, or `Circuit-breaker`).
-   - Run `bd list --label needs-hitl` and print a prominent **`ACTION NEEDED (HITL)`** section with exact manual test instructions for any waiting HITL beads (reminding the user of `/hitl <id> pass|fail`).
-   - Also run `bd list --label hitl-required --status open` and list upcoming HITL beads (ID, ready/blocked, where the steps live) under **`ACTION NEEDED (HITL)`** even if none are labeled `needs-hitl` yet (and flag any other open bead whose `Manual test (HITL):` is not `none`/`n/a`).
-   - Run `bd status` to show overall remaining open/blocked/closed counts.
+4. **Final Report:**
+   - Run `bead-orch report && bd status`.
+   - Print a concise table of every cycle completed and the exact stop reason.
+   - From `bead-orch report`, print a prominent **`ACTION NEEDED (HITL)`** section listing any `needs_hitl` beads (with their `manual_test` steps and `/hitl <id> pass|fail`) and any `upcoming_hitl` beads.
