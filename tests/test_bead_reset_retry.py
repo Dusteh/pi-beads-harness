@@ -116,7 +116,8 @@ class BeadResetRetryTest(unittest.TestCase):
         git(self.repo, "checkout", "-q", "-b", "bead/ep1.i.1")
         with open(os.path.join(self.repo, "hello.txt"), "w", encoding="utf-8") as fh:
             fh.write("dirty\n")
-        with open(os.path.join(self.repo, "untracked.txt"), "w", encoding="utf-8") as fh:
+        untracked = os.path.join(self.repo, "untracked.txt")
+        with open(untracked, "w", encoding="utf-8") as fh:
             fh.write("junk\n")
 
         self.write_state([
@@ -171,7 +172,8 @@ class BeadResetRetryTest(unittest.TestCase):
         self.assertNotIn("label remove t2 in-progress", calls)
 
     def test_succeeds_when_local_bead_branch_absent(self):
-        with open(os.path.join(self.repo, "untracked.tmp"), "w", encoding="utf-8") as fh:
+        untracked = os.path.join(self.repo, "untracked.tmp")
+        with open(untracked, "w", encoding="utf-8") as fh:
             fh.write("temp\n")
         self.write_state([
             {
@@ -197,8 +199,18 @@ class BeadResetRetryTest(unittest.TestCase):
 
     def test_fails_loudly_when_multiple_in_progress_beads_without_id(self):
         self.write_state([
-            {"id": "b1", "title": "one", "description": "Repo: myrepo\n", "labels": ["in-progress"]},
-            {"id": "b2", "title": "two", "description": "Repo: myrepo\n", "labels": ["in-progress"]},
+            {
+                "id": "b1",
+                "title": "one",
+                "description": "Repo: myrepo\n",
+                "labels": ["in-progress"],
+            },
+            {
+                "id": "b2",
+                "title": "two",
+                "description": "Repo: myrepo\n",
+                "labels": ["in-progress"],
+            },
         ])
         proc, calls = self.run_reset()
         self.assertNotEqual(proc.returncode, 0)
