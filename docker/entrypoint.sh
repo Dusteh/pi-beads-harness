@@ -57,7 +57,8 @@ EOF
   fi
 fi
 
-# Bead/repo-driven auto-clone: resolve Repo: from BEAD_ID, REPO env, or the active bd database before Pi starts
+# Ephemeral repo-driven bootstrap: resolve Repo: from BEAD_ID, REPO env, or the active bd database
+# to install mise toolchains and load .pi/agents + .pi-harness.json without leaving persistent clones in /home/agent/work
 HARNESS_PROVIDER=""
 HARNESS_MODEL=""
 HARNESS_THINKING=""
@@ -121,21 +122,21 @@ if [[ -n "$repo_spec" ]]; then
       clone_url=""
     fi
     if [[ -n "$clone_url" ]]; then
-      repo_dir="$(basename "${clone_url%.git}")"
-      if [[ ! -d "./${repo_dir}/.git" ]]; then
-        echo "[entrypoint] Pre-cloning ${clone_url} -> ./${repo_dir} (from ${repo_source})..."
-        git clone "$clone_url" "./${repo_dir}" || true
-      fi
-      # Deterministic per-repo toolchain acquisition via mise (user-space, cached in named volume)
-      if command -v mise >/dev/null 2>&1 && { [[ -f "./${repo_dir}/mise.toml" ]] || [[ -f "./${repo_dir}/.mise.toml" ]] || [[ -f "./${repo_dir}/.tool-versions" ]]; }; then
-        echo "[entrypoint] Installing repo toolchain via mise for ./${repo_dir}..."
-        mise trust "./${repo_dir}" >/dev/null 2>&1 || true
-        (cd "./${repo_dir}" && mise install --yes && mise reshim) || echo "[entrypoint] WARNING: mise install failed for ./${repo_dir}" >&2
-      fi
-      # Per-repo agent persona overrides via <repo>/.pi/agents/*.md
-      # Composes key-by-key frontmatter + prompt body onto ~/.pi/agent/agents/<name>.md
-      if [[ -d "./${repo_dir}/.pi/agents" ]]; then
-        python3 - "./${repo_dir}/.pi/agents" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/agents" "./.pi/agents" <<'PY'
+      repo_name="$(basename "${clone_url%.git}")"
+      bootstrap_tmp="$(mktemp -d "${TMPDIR:-/tmp}/entrypoint-repo-XXXXXX")"
+      bootstrap_repo="${bootstrap_tmp}/${repo_name}"
+      echo "[entrypoint] Bootstrapping config/toolchain from ephemeral clone of ${clone_url} (from ${repo_source})..."
+      if git clone --depth 1 "$clone_url" "$bootstrap_repo" >/dev/null 2>&1; then
+        # Deterministic per-repo toolchain acquisition via mise (user-space, cached in named volume)
+        if command -v mise >/dev/null 2>&1 && { [[ -f "${bootstrap_repo}/mise.toml" ]] || [[ -f "${bootstrap_repo}/.mise.toml" ]] || [[ -f "${bootstrap_repo}/.tool-versions" ]]; }; then
+          echo "[entrypoint] Installing repo toolchain via mise for ${repo_name}..."
+          mise trust "$bootstrap_repo" >/dev/null 2>&1 || true
+          (cd "$bootstrap_repo" && mise install --yes && mise reshim) || echo "[entrypoint] WARNING: mise install failed for ${repo_name}" >&2
+        fi
+        # Per-repo agent persona overrides via <repo>/.pi/agents/*.md
+        # Composes key-by-key frontmatter + prompt body onto ~/.pi/agent/agents/<name>.md
+        if [[ -d "${bootstrap_repo}/.pi/agents" ]]; then
+          python3 - "${bootstrap_repo}/.pi/agents" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/agents" "./.pi/agents" <<'PY'
 import pathlib, sys
 
 repo_agents = pathlib.Path(sys.argv[1])
@@ -207,11 +208,11 @@ PY
         if compgen -G "./.pi/agents/*.md" >/dev/null 2>&1; then
           HAS_REPO_AGENTS=true
         fi
-      fi
-      # Per-repo harness model override via .pi-harness.json
-      if [[ -f "./${repo_dir}/.pi-harness.json" ]]; then
-        HARNESS_CFG_PATH="./${repo_dir}/.pi-harness.json"
-        if cfg_parsed="$(python3 - "$HARNESS_CFG_PATH" <<'PY'
+        fi
+        # Per-repo harness model override via .pi-harness.json
+        if [[ -f "${bootstrap_repo}/.pi-harness.json" ]]; then
+          HARNESS_CFG_PATH="${repo_name}/.pi-harness.json"
+          if cfg_parsed="$(python3 - "${bootstrap_repo}/.pi-harness.json" <<'PY'
 import json, sys
 path = sys.argv[1]
 try:
@@ -234,13 +235,17 @@ for key in ("provider", "model", "thinking"):
         print("")
 PY
         )"; then
-          {
-            IFS= read -r HARNESS_PROVIDER || true
-            IFS= read -r HARNESS_MODEL || true
-            IFS= read -r HARNESS_THINKING || true
-          } <<< "$cfg_parsed"
+            {
+              IFS= read -r HARNESS_PROVIDER || true
+              IFS= read -r HARNESS_MODEL || true
+              IFS= read -r HARNESS_THINKING || true
+            } <<< "$cfg_parsed"
+          fi
         fi
+      else
+        echo "[entrypoint] WARNING: could not shallow-clone ${clone_url} for bootstrap; continuing (beads clone fresh per phase)" >&2
       fi
+      rm -rf "$bootstrap_tmp"
     fi
 fi
 

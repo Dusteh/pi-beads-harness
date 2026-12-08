@@ -332,6 +332,7 @@ PY
     bd label remove "$id" needs-review || true
     bd label add "$id" needs-hitl
     sync_forgejo
+    bead_ws_cleanup review "$id"
     echo "READY FOR MANUAL TEST (HITL): $id (commit=${sha})."
 }
 
@@ -383,5 +384,6 @@ sys.exit(0 if ok else 1)
 
     bd comment "$id" "REVIEW FAILED (base branch: bead/$id, commit=${sha}): $findings | Filed P0 defects: $bug_ids"
     sync_forgejo
+    bead_ws_cleanup review "$id"
     echo "REVIEW FAILED: $id (commit=${sha}) | Filed P0 defects: $bug_ids"
 }

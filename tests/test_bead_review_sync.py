@@ -35,6 +35,13 @@ class SyncTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        self.remotes = os.path.join(tmp.name, "remotes")
+        self.bare = os.path.join(self.remotes, "org", "repo.git")
+        os.makedirs(os.path.dirname(self.bare), exist_ok=True)
+        subprocess.run(
+            ["git", "init", "-q", "--bare", "-b", "base", self.bare],
+            check=True,
+        )
         self.repo = os.path.join(tmp.name, "repo")
         os.mkdir(self.repo)
         bindir = os.path.join(tmp.name, "bin")
@@ -46,9 +53,12 @@ class SyncTest(unittest.TestCase):
         self.env = {**os.environ, "PATH": bindir + os.pathsep + os.environ["PATH"],
                     "ROOT_BRANCH": "base", "GIT_AUTHOR_NAME": "t",
                     "GIT_AUTHOR_EMAIL": "t@t",
-                    "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+                    "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+                    "GIT_REMOTE_BASE": f"file://{self.remotes}",
+                    "GIT_ORG": "org"}
         r = self.repo
         git(r, "init", "-q", "-b", "base")
+        git(r, "remote", "add", "origin", self.bare)
         commit(r, "a\n", "init")
         git(r, "checkout", "-qb", "epic/x")
         commit(r, "epic\n", "epic change")
@@ -66,6 +76,7 @@ class SyncTest(unittest.TestCase):
             commit(r, "resolved\n", "resolve")
         else:
             commit(r, "epic\nbead\n", "bead change")
+        git(r, "push", "-q", "origin", "base", "epic/x", "bead/b1")
         git(r, "checkout", "-q", "epic/x")
 
     def run_pass(self, script):
@@ -98,7 +109,7 @@ class SyncTest(unittest.TestCase):
         self.make_bead(True)
         p = self.run_pass("hitl")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        git(self.repo, "merge-base", "--is-ancestor", "base", "epic/x")
+        git(self.bare, "merge-base", "--is-ancestor", "base", "epic/x")
 
     def test_hitl_aborts_on_conflict_when_bead_lacks_root(self):
         self.make_bead(False)
