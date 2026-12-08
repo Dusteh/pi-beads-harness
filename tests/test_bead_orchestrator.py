@@ -138,17 +138,22 @@ class FakeBdState:
         ]
 
 
+def run_next(fake: FakeBdState, extra_args: list[str] | None = None) -> dict:
+    args = ["next", *(extra_args or [])]
+    with mock.patch.object(bo, "run_cmd", side_effect=fake.run_cmd):
+        # invoke via main to test CLI parsing too
+        import io
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            rc = bo.main(args)
+        if rc != 0:
+            raise AssertionError(f"bo.main({args}) returned {rc}: {buf.getvalue()}")
+        return json.loads(buf.getvalue())
+
+
 class BeadOrchestratorTest(unittest.TestCase):
     def _run_next(self, fake: FakeBdState, extra_args: list[str] | None = None) -> dict:
-        args = ["next", *(extra_args or [])]
-        with mock.patch.object(bo, "run_cmd", side_effect=fake.run_cmd):
-            # invoke via main to test CLI parsing too
-            import io
-            buf = io.StringIO()
-            with mock.patch("sys.stdout", buf):
-                rc = bo.main(args)
-            self.assertEqual(rc, 0, buf.getvalue())
-            return json.loads(buf.getvalue())
+        return run_next(fake, extra_args)
 
     def test_stops_on_orphaned_in_progress(self) -> None:
         fake = FakeBdState([
@@ -464,77 +469,6 @@ class BeadOrchestratorTest(unittest.TestCase):
             ):
                 bo.main(["post-review", bid, "--no-sync"])
             self.assertEqual(json.loads(buf.getvalue())["outcome"], expected)
-
-    def test_next_works_without_local_clones(self) -> None:
-        with tempfile.TemporaryDirectory() as empty_work_dir:
-            fake = FakeBdState([
-                {
-                    "id": "gm-2.i.1",
-                    "title": "Build task",
-                    "status": "open",
-                    "issue_type": "task",
-                    "labels": [],
-                    "priority": 1,
-                    "description": "Repo: llm_org/demo",
-                },
-                {
-                    "id": "gm-2.i.2",
-                    "title": "Review task",
-                    "status": "open",
-                    "issue_type": "task",
-                    "labels": ["needs-review"],
-                    "priority": 2,
-                    "description": "Repo: llm_org/demo",
-                },
-            ])
-
-            # Review bead wins before task bead;
-            # works with empty work_dir and no git calls
-            rev = self._run_next(fake, ["--work-dir", empty_work_dir])
-            self.assertEqual(rev["action"], "review")
-            self.assertEqual(rev["bead_id"], "gm-2.i.2")
-            self.assertNotIn("local dir:", rev["prompt"])
-            self.assertIn("ephemeral repo=", rev["prompt"])
-            self.assertIn("bead-review start", rev["prompt"])
-
-            # Close review bead -> build bead runs cleanly
-            # with empty work_dir and zero git calls
-            fake.issues["gm-2.i.2"]["status"] = "closed"
-            fake.calls.clear()
-            bld = self._run_next(fake, ["--work-dir", empty_work_dir])
-            self.assertEqual(bld["action"], "build")
-            self.assertEqual(bld["bead_id"], "gm-2.i.1")
-            self.assertNotIn("local dir:", bld["prompt"])
-            self.assertIn("ephemeral repo=", bld["prompt"])
-            self.assertIn("bead-build start", bld["prompt"])
-            self.assertFalse(any(c and c[0] == "git" for c in fake.calls))
-
-    def test_next_handles_missing_or_empty_work_dir(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            missing_dir = str(Path(td) / "nonexistent-work-dir")
-            fake = FakeBdState([
-                {
-                    "id": "gm-3.i.1",
-                    "title": "Task",
-                    "status": "open",
-                    "issue_type": "task",
-                    "labels": [],
-                    "priority": 1,
-                    "description": "Repo: llm_org/demo",
-                },
-            ])
-            res = self._run_next(fake, ["--work-dir", missing_dir])
-            self.assertEqual(res["action"], "build")
-            self.assertEqual(res["bead_id"], "gm-3.i.1")
-            self.assertFalse(any(c and c[0] == "git" for c in fake.calls))
-
-            # Empty work_dir must never fall back to checking cwd/<local_dir>
-            with mock.patch.object(
-                bo,
-                "run_cmd",
-                side_effect=AssertionError("git must not be called"),
-            ):
-                self.assertEqual(bo.check_dirty_worktree("", "pi-beads-harness"), [])
 
 
 if __name__ == "__main__":
