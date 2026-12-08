@@ -15,34 +15,66 @@ exit 0
 """
 
 
+FAKE_FORGEJO_SYNC = "#!/usr/bin/env bash\nexit 0\n"
+
+
+def init_bare_remote(remotes_dir, repo_spec, branch="base"):
+    bare = os.path.join(remotes_dir, f"{repo_spec}.git")
+    os.makedirs(os.path.dirname(bare), exist_ok=True)
+    subprocess.run(["git", "init", "-q", "--bare", "-b", branch, bare], check=True)
+    with tempfile.TemporaryDirectory() as seed:
+        steps = (
+            ["init", "-q", "-b", branch],
+            ["commit", "-q", "--allow-empty", "-m", "initial"],
+            ["remote", "add", "origin", bare],
+            ["push", "-q", "-u", "origin", branch],
+        )
+        for args in steps:
+            subprocess.run(
+                ["git", "-C", seed, "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                check=True,
+            )
+    return bare
+
+
 class StartFailureTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = tmp.name
         bindir = os.path.join(self.tmp, "bin")
-        os.mkdir(bindir)
-        with open(os.path.join(bindir, "bd"), "w") as fh:
-            fh.write(FAKE_BD)
-        os.chmod(os.path.join(bindir, "bd"), 0o755)
-        self.log = os.path.join(self.tmp, "bd.log")
         self.work = os.path.join(self.tmp, "work")
-        os.mkdir(self.work)
-        self.env = {**os.environ, "PATH": bindir + os.pathsep + os.environ["PATH"],
-                    "BD_LOG": self.log}
+        self.ws_root = os.path.join(self.tmp, "ws-root")
+        self.remotes = os.path.join(self.tmp, "remotes")
+        for d in (bindir, self.work, self.ws_root, self.remotes):
+            os.mkdir(d)
+        for name, content in (("bd", FAKE_BD), ("forgejo-sync", FAKE_FORGEJO_SYNC)):
+            path = os.path.join(bindir, name)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            os.chmod(path, 0o755)
+        self.log = os.path.join(self.tmp, "bd.log")
+        self.env = {
+            **os.environ,
+            "PATH": bindir + os.pathsep + os.environ["PATH"],
+            "BD_LOG": self.log,
+            "BEAD_WS_ROOT": self.ws_root,
+            "GIT_REMOTE_BASE": f"file://{self.remotes}",
+        }
         self.env.pop("GIT_USER", None)
+        self.env.pop("GIT_ORG", None)
 
     def run_start(self, repo):
-        self.env["FAKE_REPO"] = repo
+        env = {**self.env, "FAKE_REPO": repo}
         cmd = ["bash", os.path.join(TOOLS, "bead_build.sh"), "start", "b1"]
         proc = subprocess.run(
-            cmd, cwd=self.work, env=self.env, capture_output=True, text=True
+            cmd, cwd=self.work, env=env, capture_output=True, text=True
         )
-        with open(self.log) as fh:
+        with open(self.log, encoding="utf-8") as fh:
             return proc, fh.read().splitlines()
 
     def test_failure_clears_in_progress_and_comments(self):
-        proc, calls = self.run_start("no-such-repo")
+        proc, calls = self.run_start("org/no-such-repo")
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("label add b1 in-progress", calls)
         self.assertIn("label remove b1 in-progress", calls)
@@ -52,21 +84,12 @@ class StartFailureTest(unittest.TestCase):
         )
 
     def test_success_keeps_in_progress(self):
-        repo = os.path.join(self.work, "good")
-        os.mkdir(repo)
-        steps = (
-            ["init", "-q", "-b", "base"],
-            ["commit", "-q", "--allow-empty", "-m", "i"],
-        )
-        for args in steps:
-            subprocess.run(
-                ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                check=True,
-            )
-        proc, calls = self.run_start("good")
+        init_bare_remote(self.remotes, "org/good", branch="base")
+        proc, calls = self.run_start("org/good")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertNotIn("label remove b1 in-progress", calls)
         self.assertFalse(any("BLOCKED" in c for c in calls))
+        self.assertIn(f"repo={self.ws_root}/", proc.stdout)
 
 
 if __name__ == "__main__":
