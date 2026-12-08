@@ -8,6 +8,7 @@ DEPRECATION NOTE:
   by `bd gitea sync` with zero workflow changes.
 
 Usage:
+  forgejo-sync init-org [--org <org-name>]
   forgejo-sync sync [--repo owner/repo] [--bd-dir path]
   forgejo-sync push [--repo owner/repo] [--bd-dir path]
   forgejo-sync pull --repo owner/repo [--bd-dir path]
@@ -44,6 +45,9 @@ LABEL_COLORS = {
     "epic": "#7057ff",
     "task": "#0075ca",
     "bug": "#d73a4a",
+    "chore": "#ededed",
+    "feature": "#ededed",
+    "harness": "#ededed",
     "P0": "#b60205",
     "P1": "#d93f0b",
     "P2": "#fbca04",
@@ -192,12 +196,60 @@ class ForgejoClient:
                 time.sleep(2)
         return {}
 
+    def ensure_org(self, org_name: str, visibility: str = "private") -> bool:
+        """Ensure Forgejo organization exists. Returns True if created, False if already present."""
+        try:
+            self.request("GET", f"/orgs/{org_name}")
+            return False
+        except RuntimeError as e:
+            if "HTTP 404" not in str(e):
+                raise
+        try:
+            self.request("POST", "/orgs", {"username": org_name, "visibility": visibility})
+            return True
+        except RuntimeError as e:
+            if "HTTP 422" in str(e):
+                return False
+            raise
+
+    def ensure_org_labels(
+        self, org_name: str, labels: dict[str, str] | None = None
+    ) -> tuple[int, int]:
+        """Ensure default labels exist at the organization level. Returns (created, existing)."""
+        target = labels if labels is not None else LABEL_COLORS
+        existing_list = self.request("GET", f"/orgs/{org_name}/labels?limit=100")
+        existing = {
+            lb["name"]: lb["id"]
+            for lb in (existing_list if isinstance(existing_list, list) else [])
+        }
+        created = 0
+        for name, color in target.items():
+            if name not in existing:
+                norm_color = color if color.startswith("#") else f"#{color}"
+                res = self.request(
+                    "POST", f"/orgs/{org_name}/labels", {"name": name, "color": norm_color}
+                )
+                assert isinstance(res, dict)
+                existing[name] = res["id"]
+                created += 1
+        return created, len(existing) - created
+
     def ensure_labels(self, repo: str, names: list[str]) -> list[int]:
         if repo not in self._label_cache:
+            merged: dict[str, int] = {}
+            owner = repo.split("/", 1)[0] if "/" in repo else ""
+            if owner:
+                try:
+                    org_existing = self.request("GET", f"/orgs/{owner}/labels?limit=100")
+                    for lb in (org_existing if isinstance(org_existing, list) else []):
+                        merged[lb["name"]] = lb["id"]
+                except RuntimeError as e:
+                    if "HTTP 404" not in str(e):
+                        raise
             existing = self.request("GET", f"/repos/{repo}/labels?limit=100")
-            self._label_cache[repo] = {
-                lb["name"]: lb["id"] for lb in (existing if isinstance(existing, list) else [])
-            }
+            for lb in (existing if isinstance(existing, list) else []):
+                merged[lb["name"]] = lb["id"]
+            self._label_cache[repo] = merged
         cache = self._label_cache[repo]
         ids: list[int] = []
         for name in names:
@@ -669,8 +721,9 @@ def attach_files_to_bead(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Temporary Forgejo <-> bd issue sync bridge")
-    parser.add_argument("action", choices=["push", "pull", "sync", "pr", "attach"])
+    parser.add_argument("action", choices=["init-org", "push", "pull", "sync", "pr", "attach"])
     parser.add_argument("files", nargs="*", help="Attachment file paths (for action=attach)")
+    parser.add_argument("--org", help="Forgejo organization name (for action=init-org; default: GIT_ORG or llm_org)")
     parser.add_argument("--repo", help="Forgejo owner/repo slug (required for pull)")
     parser.add_argument("--bd-dir", help="Optional directory containing .beads (passed to bd -C)")
     parser.add_argument("--bead", help="Bead ID (required for attach)")
@@ -685,6 +738,18 @@ def main() -> int:
 
     url, token = resolve_config(args)
     client = ForgejoClient(url, token)
+
+    if args.action == "init-org":
+        dotenv = load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+        org_name = args.org or os.environ.get("GIT_ORG") or dotenv.get("GIT_ORG") or "llm_org"
+        org_created = client.ensure_org(org_name)
+        labels_created, labels_existing = client.ensure_org_labels(org_name)
+        status = "created" if org_created else "exists"
+        print(
+            f"[init-org] org={org_name} status={status} "
+            f"labels_created={labels_created} labels_existing={labels_existing}"
+        )
+        return 0
 
     if args.action == "attach":
         if not args.bead or not args.files:

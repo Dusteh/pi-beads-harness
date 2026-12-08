@@ -22,7 +22,7 @@ Follow this 4-stage planning loop strictly:
    - Propose 1 **Epic** + small, atomic child **tasks** (each touching 1–2 files, sized for one small-context `builder` session).
    - **TDD & file-size rule:** Every code or bug-fix bead MUST include its own unit test in `Target files` and `Goal` (do **not** defer tests to a separate "add tests later" bead). Keep each bead to **1 source file + 1 small test file** (`tests/test_<module>.*`, under ~400–500 lines); if a bead must touch an existing >500-line file, include exact line/function hints or schedule a dedicated split bead first.
    - Every child bead MUST specify:
-     - `Repo:` `<Forgejo owner/repo slug (e.g. admin_llm/style_framework), full git URL, or local repo dir>`
+     - `Repo:` `<Forgejo owner/repo slug (e.g. llm_org/style_framework), full git URL, or local repo dir>`
      - `Target files:` `<exact paths + line/function hints>`
      - `Goal:` `<1-3 crisp bullets>`
      - `Out of scope:` `<explicit boundaries>`

@@ -14,7 +14,7 @@ Analysis point: `${@:-}`
 2. **Pinpoint root cause:**
    - Identify *why* the mismatch or friction occurred (e.g., prompt ambiguity in `pi-agent/agents/*.md` or `pi-agent/prompts/*.md`, script formatting/truncation in `tools/bead_*.sh` or `tools/forgejo_sync.py`, or model non-compliance).
 3. **File a harness feedback ticket against `$HARNESS_REPO`:**
-   - Resolve `HARNESS_REPO` via `echo "${HARNESS_REPO:-${GIT_USER:-pi-builder}/pi-beads-harness}"`.
+   - Resolve `HARNESS_REPO` via `echo "${HARNESS_REPO:-${GIT_ORG:-${GIT_USER:-llm_org}}/pi-beads-harness}"`.
    - Create an atomic `bug` (for broken behavior/mismatch) or `chore` (for prompt/UX improvement) bead in `bd`:
      - `Repo: <$HARNESS_REPO>` (NEVER the target project's repo)
      - `Target files:` `<exact harness prompt/agent/tool files>`
@@ -25,6 +25,6 @@ Analysis point: `${@:-}`
    - Label it `harness` and `needs-plan`:
      `bd label add <new-id> harness && bd label add <new-id> needs-plan`
    - Sync to Forgejo so it appears in the `pi-beads-harness` repo:
-     `command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push --repo "${HARNESS_REPO:-${GIT_USER:-pi-builder}/pi-beads-harness}" || true`
+     `command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push --repo "${HARNESS_REPO:-${GIT_ORG:-${GIT_USER:-llm_org}}/pi-beads-harness}" || true`
 4. **Report concisely & stop:**
    - Summarize: (a) what mismatched (evidence), (b) likely root cause, and (c) the filed harness ticket ID + Forgejo repo (`$HARNESS_REPO`), then stop.

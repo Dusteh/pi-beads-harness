@@ -72,8 +72,8 @@ resolve_clone_url() {
     echo "$repo_spec"
   elif [[ "$repo_spec" == */* ]]; then
     echo "${base}/${repo_spec%.git}.git"
-  elif [[ -n "${GIT_USER:-}" ]]; then
-    echo "${base}/${GIT_USER}/${repo_spec%.git}.git"
+  elif [[ -n "${GIT_ORG:-${GIT_USER:-}}" ]]; then
+    echo "${base}/${GIT_ORG:-${GIT_USER}}/${repo_spec%.git}.git"
   fi
 }
 

@@ -170,12 +170,21 @@ else
   prompt_git_creds
 fi
 
-# Refresh token check after interactive prompt and register pi-beads-harness in Forgejo
+# Refresh token check after interactive prompt, ensure Forgejo org + labels, and register pi-beads-harness
 GIT_TOKEN_VAL="$(grep -E '^GIT_TOKEN=' .env | tail -n 1 | cut -d= -f2- || true)"
-if [[ "$forgejo_installed" == "true" && -n "$GIT_TOKEN_VAL" && "$GIT_TOKEN_VAL" != "replace-with-forgejo-token" && -d "$SCRIPT_DIR/.git" ]]; then
+GIT_ORG_VAL="$(grep -E '^GIT_ORG=' .env | tail -n 1 | cut -d= -f2- || true)"
+if [[ -z "$GIT_ORG_VAL" ]]; then
+  set_env_var "GIT_ORG" "llm_org" ".env"
+  GIT_ORG_VAL="llm_org"
+fi
+if [[ "$forgejo_installed" == "true" && -n "$GIT_TOKEN_VAL" && "$GIT_TOKEN_VAL" != "replace-with-forgejo-token" ]]; then
   echo ""
-  echo "4b. Syncing pi-beads-harness repository to Forgejo (for auditor/agent feedback tickets)..."
-  "$SCRIPT_DIR/sync-forgejo.sh" "$SCRIPT_DIR" || echo "  [WARN] Could not sync pi-beads-harness to Forgejo (run ./sync-forgejo.sh . later)." >&2
+  echo "4b. Ensuring Forgejo organization '${GIT_ORG_VAL}', org-level labels, and pi-beads-harness repo..."
+  if [[ -d "$SCRIPT_DIR/.git" ]]; then
+    "$SCRIPT_DIR/sync-forgejo.sh" "$SCRIPT_DIR" || echo "  [WARN] Could not sync pi-beads-harness to Forgejo (run ./sync-forgejo.sh . later)." >&2
+  else
+    "$SCRIPT_DIR/sync-forgejo.sh" --init-org || echo "  [WARN] Could not initialize Forgejo org '${GIT_ORG_VAL}' (run ./sync-forgejo.sh --init-org later)." >&2
+  fi
 fi
 
 echo ""

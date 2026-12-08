@@ -8,7 +8,7 @@ Target bead to decompose: `${1:-}`
 
 1. **Read the ticket:**
    - Run `bd show <id> && bd comments <id>`.
-   - Copy the exact `PARENT` epic ID, `--type` (`bug`/`task`), `--priority`, `Repo:` line (e.g. `Repo: admin_llm/style_framework`), `Target files`, `Goal`, and `Verify`.
+   - Copy the exact `PARENT` epic ID, `--type` (`bug`/`task`), `--priority`, `Repo:` line (e.g. `Repo: llm_org/style_framework`), `Target files`, `Goal`, and `Verify`.
 2. **Create 2–3 smaller, 1-file atomic child beads under the SAME epic (`--parent <epic-id>`, NEVER `--parent <id>`):**
    - **Ticket ID pattern:** Follow `[prefix]-[bd ticket number].[i|b|c].[sub child number]` (`i` for issue/task, `b` for bug, `c` for chore — e.g. `cat-33.i.1`, `cat-33.b.1`, `cat-33.c.1`). Note: `bd create` rejects `--id` and `--parent` together—create with `--id <child-id>` first, then attach via `bd update <child-id> --parent <epic-id>`.
    - Preserve `<id>`'s `--type` and `--priority` on every child.

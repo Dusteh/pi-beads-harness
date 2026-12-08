@@ -115,8 +115,8 @@ if [[ -n "$repo_spec" ]]; then
       clone_url="$repo_spec"
     elif [[ "$repo_spec" == */* ]]; then
       clone_url="${GIT_REMOTE_BASE:-http://forgejo:3000}/${repo_spec%.git}.git"
-    elif [[ -n "${GIT_USER:-}" ]]; then
-      clone_url="${GIT_REMOTE_BASE:-http://forgejo:3000}/${GIT_USER}/${repo_spec%.git}.git"
+    elif [[ -n "${GIT_ORG:-${GIT_USER:-}}" ]]; then
+      clone_url="${GIT_REMOTE_BASE:-http://forgejo:3000}/${GIT_ORG:-${GIT_USER}}/${repo_spec%.git}.git"
     else
       clone_url=""
     fi

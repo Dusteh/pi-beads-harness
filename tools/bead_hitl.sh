@@ -119,8 +119,8 @@ resolve_repo_dir() {
     clone_url="$spec"
   elif [[ "$spec" == */* ]]; then
     clone_url="${GIT_REMOTE_BASE:-http://forgejo:3000}/${spec%.git}.git"
-  elif [[ -n "${GIT_USER:-}" && -n "$spec" ]]; then
-    clone_url="${GIT_REMOTE_BASE:-http://forgejo:3000}/${GIT_USER}/${spec%.git}.git"
+  elif [[ -n "${GIT_ORG:-${GIT_USER:-}}" && -n "$spec" ]]; then
+    clone_url="${GIT_REMOTE_BASE:-http://forgejo:3000}/${GIT_ORG:-${GIT_USER}}/${spec%.git}.git"
   fi
 
   if [[ -z "$clone_url" ]]; then

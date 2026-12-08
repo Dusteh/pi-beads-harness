@@ -17,5 +17,5 @@ You are the **auditor** specialist. Inspect recent completed Pi sessions, `bd` s
    - **What went well** (2–3 bullets)
    - **Top bottlenecks** (max 3, backed by numbers from step 1: context bloat, thinking loops, tool churn/errors, or protocol drift)
    - **Proposed tweaks** (exact 1-line changes to `AGENTS.md`, `agents/*.md`, `prompts/*.md`, `.pi-lsp.json`, or `docker model configure`)
-   - **Filing harness feedback tickets:** If creating `bd` tickets for harness/tooling bugs or process improvements, ALWAYS set `Repo: ${HARNESS_REPO}` (check `echo "$HARNESS_REPO"`, default `<GIT_USER>/pi-beads-harness`), label `needs-plan`, and run `forgejo-sync push` so the issues sync to the `pi-beads-harness` repo in Forgejo.
+   - **Filing harness feedback tickets:** If creating `bd` tickets for harness/tooling bugs or process improvements, ALWAYS set `Repo: ${HARNESS_REPO}` (check `echo "$HARNESS_REPO"`, default `<GIT_ORG>/pi-beads-harness`, i.e. `llm_org/pi-beads-harness`), label `needs-plan`, and run `forgejo-sync push` so the issues sync to the `pi-beads-harness` repo in Forgejo.
    - Stop so the user can approve before any edits are made.
