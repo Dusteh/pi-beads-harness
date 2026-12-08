@@ -143,7 +143,7 @@ flowchart TD
 - `docker/Dockerfile.agent` & `docker/entrypoint.sh` — Non-root `agent` image with `pi`, `@beads/bd`, `mise`, `@mjakl/pi-subagent`, `pi-lsp-extension`, `pi-ast-grep`, `ast-grep`, `rg`, `fd`, `jq`, `shellcheck`, default proving-ground Lua 5.1 tooling, and helper CLIs (`forgejo-sync`, `bead-build`, `bead-review`, `bead-verify`).
 - `pi-agent/AGENTS.md` — Global stack-agnostic Pi guardrails, repo contract, & tool preferences.
 - `pi-agent/agents/` — Subagent personas: `planner`, `builder`, `reviewer`, `hygiene`, `auditor`, `explore`.
-- `pi-agent/prompts/` — Slash commands: `/plan-loop`, `/plan-beads`, `/decompose-bead`, `/run-cycle`, `/run-loop`, `/work-bead`, `/review-bead`, `/hitl`, `/hygiene-epic`, `/audit-loop`.
+- `pi-agent/prompts/` — Slash commands: `/plan-loop`, `/plan-beads`, `/decompose-bead`, `/run-cycle`, `/run-loop`, `/work-bead`, `/review-bead`, `/reset-retry`, `/hitl`, `/hygiene-epic`, `/run-score`, `/score`, `/audit-loop`.
 - `tools/forgejo_sync.py` — Temporary Forgejo ↔ `bd` bidirectional issue sync & epic PR helper (`forgejo-sync pull|push|sync|pr`). Designed as a single thin adapter to be replaced by native `bd gitea sync` once [gastownhall/beads#8632](https://github.com/gastownhall/beads/pull/8632) merges.
 - `config/` — Reference configs: `models.example.json`, `models.container.json`, `settings.example.json`, `.pi-lsp.lua.json`, `.pi-harness.example.json`.
 - `setup.sh` — Guided fresh-install script (prereqs, `.env`, Forgejo auto-detection & interactive `GIT_USER`/`GIT_TOKEN` prompt, container build).
@@ -185,8 +185,9 @@ cd pi-beads-harness
 Enable branch protection on `base` in Forgejo so `builder` can only push `bead/*` branches.
 
 ### 4. Run interactive or headless
+Set `BEADS_DB` and `BEADS_PREFIX` in `.env` to avoid repeating `--db` and `--prefix` on every command (explicit CLI flags still override `.env` defaults):
 ```bash
-# Interactive Pi session:
+# Interactive Pi session (uses BEADS_DB / BEADS_PREFIX from .env, or override via --db / --prefix):
 ./run-agent.sh --db gm --prefix gm
 
 # Headless autonomous drain (1 fresh ephemeral container per cycle, 0% context carry-over):
@@ -199,7 +200,10 @@ tail -f logs/run-loop-latest.log
 ./run-agent.sh --db gm --prefix gm -- forgejo-sync push
 ./run-agent.sh --db gm --prefix gm -- forgejo-sync pull --repo <owner>/<repo>
 ```
-Inside interactive Pi: `/plan-loop [goal | owner/repo]` → `/run-cycle` or `/run-loop [max=10]` → `/hitl <id> pass|fail|retry|review|decompose` → `/audit-loop` (or `/analysis-point <observation & bead-id>` anytime to log a targeted harness finding directly to `pi-beads-harness`).
+Inside interactive Pi: `/plan-loop [goal | owner/repo]` → `/run-cycle` or `/run-loop [max=10]` → `/hitl <id> pass|fail|retry|review|decompose` → `/audit-loop` (or `/analysis-point <observation & bead-id>` anytime to log a targeted harness finding directly to `pi-beads-harness`). Additional utility commands:
+- `/reset-retry [bead-id]` — reset a stuck `in-progress` bead (discard dirty tree, delete `bead/<id>`, clear `in-progress`) and immediately retry a fresh `builder` → `reviewer` cycle.
+- `/run-score <owner/repo>` — run deterministic codebase quality grading via `repo-score run` and persist the scorecard.
+- `/score <owner/repo>` — display the latest saved scorecard and category breakdown via `repo-score show`.
 
 While `run-loop.sh` is running, you can also resolve `needs-hitl` tickets directly from the Forgejo issue UI by posting a comment starting with `/hitl pass [notes]`, `/hitl fail <what failed>`, `/hitl retry [guidance]`, `/hitl review [notes]`, or `/hitl decompose [notes]`. `forgejo-sync sync` processes the command deterministically via `bead-hitl` at the start of the next cycle (if the queue already drained, restart `./run-loop.sh` after commenting).
 

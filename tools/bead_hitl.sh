@@ -33,6 +33,8 @@ id="$1"
 shift
 
 source_comment=""
+# do_sync is read by sync_forgejo in tools/lib/bead_common.sh
+# shellcheck disable=SC2034
 do_sync=true
 note_parts=()
 
@@ -47,6 +49,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --no-sync)
+      # shellcheck disable=SC2034
       do_sync=false
       shift
       ;;
@@ -70,37 +73,9 @@ if [[ -n "$source_comment" ]]; then
   marker=$'\n\n'"<!-- fj-comment: ${source_comment} -->"
 fi
 
-sync_forgejo() {
-  if [[ "$do_sync" == "true" ]] && command -v forgejo-sync >/dev/null 2>&1; then
-    forgejo-sync push || true
-  fi
-}
-
-detect_root_branch() {
-  local repo_dir="$1"
-  if [[ -n "${ROOT_BRANCH:-}" ]]; then
-    echo "$ROOT_BRANCH"
-    return 0
-  fi
-  local ref=""
-  ref="$(git -C "$repo_dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
-  if [[ -z "$ref" ]] && git -C "$repo_dir" remote get-url origin >/dev/null 2>&1; then
-    git -C "$repo_dir" remote set-head origin --auto >/dev/null 2>&1 || true
-    ref="$(git -C "$repo_dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
-  fi
-  if [[ -n "$ref" ]]; then
-    echo "${ref#origin/}"
-    return 0
-  fi
-  local cand
-  for cand in main base master trunk core; do
-    if git -C "$repo_dir" rev-parse --verify "origin/${cand}" >/dev/null 2>&1 || git -C "$repo_dir" rev-parse --verify "${cand}" >/dev/null 2>&1; then
-      echo "$cand"
-      return 0
-    fi
-  done
-  echo "base"
-}
+_bead_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/bead_common.sh disable=SC1091
+source "${_bead_dir}/lib/bead_common.sh"
 
 labels="$(bd label list "$id" 2>/dev/null || true)"
 if ! grep -qw "needs-hitl" <<< "$labels"; then
@@ -108,87 +83,8 @@ if ! grep -qw "needs-hitl" <<< "$labels"; then
   exit 2
 fi
 
-show_json="$(bd show "$id" --json 2>/dev/null || echo '[]')"
 comments_json="$(bd comments "$id" --json 2>/dev/null || echo '[]')"
-deps_up_json="$(bd dep list "$id" --direction=up --json 2>/dev/null || echo '[]')"
-meta_json="$(SHOW_JSON="$show_json" COMMENTS_JSON="$comments_json" DEPS_UP_JSON="$deps_up_json" python3 -c '
-import json, os, re, sys
-def load_arr(raw):
-    i = raw.find("[")
-    if i == -1:
-        return []
-    try:
-        data = json.loads(raw[i:])
-        return data if isinstance(data, list) else []
-    except Exception:
-        return []
-
-items = load_arr(os.environ.get("SHOW_JSON", ""))
-if not items:
-    sys.exit(1)
-item = items[0]
-bid = str(item.get("id") or "")
-desc = item.get("description") or ""
-
-repo = ""
-m = re.search(r"^Repo:\s*([A-Za-z0-9_.:/@-]+)", desc, re.MULTILINE)
-if m:
-    repo = m.group(1).rstrip("/")
-
-parent_branch = ""
-comments = load_arr(os.environ.get("COMMENTS_JSON", "")) or (item.get("comments") or [])
-for c in reversed(comments):
-    txt = c.get("text") or c.get("body") or ""
-    mp = re.search(r"\bparent=([A-Za-z0-9_./-]+)", txt)
-    if mp:
-        parent_branch = mp.group(1)
-        break
-if not parent_branch:
-    mb = re.search(r"^Base branch:\s*([A-Za-z0-9_./-]+)", desc, re.MULTILINE)
-    if mb:
-        parent_branch = mb.group(1).strip()
-if not parent_branch and (item.get("issue_type") or "").lower() == "bug":
-    deps_up = load_arr(os.environ.get("DEPS_UP_JSON", ""))
-    for dep in deps_up:
-        dep_type = (dep.get("dependency_type") or "").lower()
-        if dep_type and dep_type != "blocks":
-            continue
-        if (dep.get("issue_type") or "").lower() == "epic":
-            continue
-        dep_labels = set(dep.get("labels") or [])
-        if (dep.get("status") or "").lower() != "closed" and dep.get("id") and "decomposed-parent" not in dep_labels:
-            parent_branch = "bead/" + str(dep["id"])
-            break
-if not parent_branch:
-    epic_id = str(item.get("parent") or "").strip()
-    if not epic_id and "." in bid:
-        epic_id = bid.split(".", 1)[0]
-    if epic_id:
-        parent_branch = "epic/" + epic_id
-
-parent_epic = str(item.get("parent") or "").strip()
-if not parent_epic and "." in bid:
-    parent_epic = bid.split(".", 1)[0]
-
-target_files = ""
-mt = re.search(r"^Target files:\s*(.+)$", desc, re.MULTILINE)
-if mt:
-    target_files = mt.group(1).strip()
-
-verify_cmd = ""
-mv = re.search(r"^Verify:\s*(.+)$", desc, re.MULTILINE)
-if mv:
-    verify_cmd = mv.group(1).strip()
-
-print(json.dumps({
-    "repo": repo,
-    "parent_branch": parent_branch,
-    "parent_epic": parent_epic,
-    "target_files": target_files,
-    "verify_cmd": verify_cmd,
-    "title": item.get("title") or "",
-}))
-')"
+meta_json="$(PARSE_BEAD_META_JSON=1 parse_bead_meta "$id" "$comments_json")"
 
 read_meta() {
   python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get(sys.argv[2], ""))' "$meta_json" "$1"
@@ -269,7 +165,11 @@ case "$action" in
       elif git -C "$repo_dir" rev-parse --verify "${root_branch}" >/dev/null 2>&1; then
         root_ref="${root_branch}"
       fi
-      if [[ -n "$root_ref" ]] && ! git -C "$repo_dir" merge-base --is-ancestor "$root_ref" "$parent_branch" >/dev/null 2>&1; then
+      # Skip sync when bead/<id> already contains root: the bead merge brings it in.
+      if [[ -n "$root_ref" ]] \
+        && ! git -C "$repo_dir" merge-base --is-ancestor "$root_ref" "$parent_branch" >/dev/null 2>&1 \
+        && ! git -C "$repo_dir" merge-base --is-ancestor "$root_ref" "bead/$id" >/dev/null 2>&1 \
+        && ! git -C "$repo_dir" merge-base --is-ancestor "$root_ref" "origin/bead/$id" >/dev/null 2>&1; then
         if ! git -C "$repo_dir" merge --no-edit "$root_ref" >/dev/null 2>&1; then
           git -C "$repo_dir" merge --abort >/dev/null 2>&1 || true
           bd comment "$id" "HITL PASS BLOCKED (merge conflict syncing ${root_ref} into ${parent_branch}): resolve conflicts on ${parent_branch} before merging bead/$id.${marker}"
