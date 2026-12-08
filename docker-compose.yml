@@ -82,6 +82,8 @@ services:
       - mise-cache:/home/agent/.cache/mise
       # Persist Pi session transcripts across ephemeral containers for auditor inspection
       - ./logs/sessions:/home/agent/.pi/agent/sessions
+      # Persist repo-score scorecards across ephemeral containers
+      - ./logs/scores:/home/agent/.pi/agent/scores
     networks:
       - harness-net
 
