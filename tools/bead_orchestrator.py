@@ -90,9 +90,12 @@ def repo_local_dir(repo_spec: str) -> str:
 
 
 def check_dirty_worktree(work_dir: str, local_dir: str) -> list[str]:
-    if not local_dir:
+    if not work_dir or not local_dir:
         return []
-    repo_path = Path(work_dir) / local_dir
+    work_path = Path(work_dir)
+    if not work_path.is_dir():
+        return []
+    repo_path = work_path / local_dir
     if not (repo_path / ".git").exists():
         return []
     rc, out, _ = run_cmd(["git", "-C", str(repo_path), "status", "--short"])
@@ -194,18 +197,22 @@ def find_hygiene_ready_epic() -> dict[str, Any] | None:
 
 
 def make_dispatch_prompt(action: str, bead_id: str, repo: str, local_dir: str) -> str:
-    ctx = f" (Repo: {repo}, local dir: {local_dir})" if repo else ""
     if action == "build":
+        ctx = f" (Repo: {repo})" if repo else ""
         return (
             f"Implement bead {bead_id}{ctx} following the strict TDD builder workflow "
-            "(bead-build start -> Red -> Green -> bead-verify -> bead-build submit). "
+            "(bead-build start -> Red -> Green -> bead-verify -> bead-build submit), "
+            "working strictly inside the ephemeral repo= path emitted by bead-build start. "
             "Do not self-close."
         )
     if action == "review":
+        ctx = f" (Repo: {repo})" if repo else ""
         return (
             f"Review bead {bead_id}{ctx} following the reviewer merge-gate workflow "
-            "(bead-review start -> evaluate 4 criteria -> bead-review pass|hitl|fail)."
+            "(bead-review start -> evaluate 4 criteria -> bead-review pass|hitl|fail), "
+            "working strictly inside the ephemeral repo= path emitted by bead-review start."
         )
+    ctx = f" (Repo: {repo}, local dir: {local_dir})" if repo else ""
     return (
         f"Run epic hygiene audit for epic {bead_id}{ctx}: sync root branch, run full "
         "verify/lint, file chore beads for any hygiene findings, or open the epic PR if clean."
@@ -305,6 +312,8 @@ def cmd_next(args: argparse.Namespace) -> dict[str, Any]:
     local_dir = repo_local_dir(repo)
 
     if action == "build":
+        # Ephemeral workspaces do not require a persistent checkout in work_dir;
+        # only stop if a legacy local checkout exists there with uncommitted changes.
         dirty = check_dirty_worktree(args.work_dir, local_dir)
         if dirty:
             return {
@@ -457,7 +466,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p_next = sub.add_parser("next", help="Run pre-flight checks and pick the next deterministic action")
     p_next.add_argument("--bead", default=None, help="Optional explicit bead ID")
-    p_next.add_argument("--work-dir", default=os.getcwd(), help="Workspace root containing cloned repos")
+    p_next.add_argument(
+        "--work-dir",
+        default=os.getcwd(),
+        help="Optional workspace root (no persistent clones required; only checks legacy checkouts if present)",
+    )
     p_next.add_argument("--skip-hygiene", action="store_true", help="Do not suggest epic hygiene when queues drain")
 
     p_pb = sub.add_parser("post-build", help="Validate builder handoff and sync bead repo")
