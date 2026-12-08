@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+_bead_dir="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+# shellcheck source=lib/bead_workspace.sh disable=SC1091
+source "${_bead_dir}/lib/bead_workspace.sh"
+
 usage() {
   echo "Usage: bead-verify <bead-id> [--repo-dir <path>]"
 }
@@ -75,11 +79,16 @@ if [[ -n "$repo_dir_arg" ]]; then
   run_dir="$repo_dir_arg"
 elif [[ -n "$repo_spec" ]]; then
   repo_name="$(basename "${repo_spec%.git}")"
-  toplevel="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-  if [[ -n "$toplevel" && "$(basename "$toplevel")" == "$repo_name" ]]; then
-    run_dir="$toplevel"
-  elif [[ -d "./${repo_name}/.git" ]]; then
-    run_dir="./${repo_name}"
+  ws_dir="$(bead_ws_lookup build "$id" 2>/dev/null || bead_ws_lookup review "$id" 2>/dev/null || true)"
+  if [[ -n "$ws_dir" && -d "${ws_dir}/${repo_name}/.git" ]]; then
+    run_dir="${ws_dir}/${repo_name}"
+  else
+    toplevel="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+    if [[ -n "$toplevel" && "$(basename "$toplevel")" == "$repo_name" ]]; then
+      run_dir="$toplevel"
+    elif [[ -d "./${repo_name}/.git" ]]; then
+      run_dir="./${repo_name}"
+    fi
   fi
 fi
 

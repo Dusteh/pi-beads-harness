@@ -65,18 +65,6 @@ sync_epic_branch() {
   fi
 }
 
-resolve_clone_url() {
-  local repo_spec="$1"
-  local base="${GIT_REMOTE_BASE:-http://forgejo:3000}"
-  if [[ "$repo_spec" == http://* || "$repo_spec" == https://* || "$repo_spec" == git@* ]]; then
-    echo "$repo_spec"
-  elif [[ "$repo_spec" == */* ]]; then
-    echo "${base}/${repo_spec%.git}.git"
-  elif [[ -n "${GIT_ORG:-${GIT_USER:-}}" ]]; then
-    echo "${base}/${GIT_ORG:-${GIT_USER}}/${repo_spec%.git}.git"
-  fi
-}
-
 has_mise_config() {
   local d="$1" f
   for f in mise.toml .mise.toml .tool-versions; do
@@ -85,46 +73,35 @@ has_mise_config() {
   return 1
 }
 
-clone_or_fetch_repo() {
-  local repo_spec="$1" clone_url="$2" repo_dir="$3"
+clone_repo_into_ws() {
+  local repo_spec="$1" clone_url="$2" repo_name="$3" target_dir="$4"
   if [[ -n "$clone_url" ]]; then
-    if [[ -e "./${repo_dir}" ]]; then
-      rm -rf "./${repo_dir}"
-    fi
-    git clone -q "$clone_url" "./${repo_dir}"
-    if command -v mise >/dev/null 2>&1 && has_mise_config "./${repo_dir}"; then
-      mise trust "./${repo_dir}" >/dev/null 2>&1 || true
-    fi
-  elif [[ -d "./${repo_dir}/.git" ]]; then
-    git -C "./${repo_dir}" fetch origin --prune >/dev/null 2>&1 || true
+    git clone -q "$clone_url" "$target_dir"
+  elif [[ -d "./${repo_name}/.git" ]]; then
+    git clone -q "./${repo_name}" "$target_dir"
   else
     echo "ERROR: cannot resolve repo '$repo_spec'" >&2
     exit 1
   fi
+  if command -v mise >/dev/null 2>&1 && has_mise_config "$target_dir"; then
+    mise trust "$target_dir" >/dev/null 2>&1 || true
+  fi
 }
 
 ensure_repo() {
-  local repo_spec="$1"
-  local clone_url
-  clone_url="$(resolve_clone_url "$repo_spec")"
-  local repo_dir
-  repo_dir="$(basename "${repo_spec%.git}")"
+  local ws_dir="$1" repo_spec="$2"
+  local clone_url repo_name target_dir
+  clone_url="$(bead_ws_resolve_clone_url "$repo_spec")"
+  repo_name="$(basename "${repo_spec%.git}")"
 
-  # Guard against running from inside the target repo (cannot wipe/reclone cwd)
-  local toplevel=""
-  toplevel="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-  if [[ -n "$toplevel" && "$(basename "$toplevel")" == "$repo_dir" ]]; then
-    echo "ERROR: bead-build start must run from the workspace root (not inside ${toplevel}) so it can wipe and reclone ./${repo_dir}." >&2
-    exit 2
-  fi
-
-  if [[ -z "$repo_dir" || "$repo_dir" == "." || "$repo_dir" == ".." || "$repo_dir" == "/" ]]; then
-    echo "ERROR: invalid repo directory '${repo_dir}' from '${repo_spec}'" >&2
+  if [[ -z "$repo_name" || "$repo_name" == "." || "$repo_name" == ".." || "$repo_name" == "/" ]]; then
+    echo "ERROR: invalid repo directory '${repo_name}' from '${repo_spec}'" >&2
     exit 1
   fi
 
-  clone_or_fetch_repo "$repo_spec" "$clone_url" "$repo_dir"
-  echo "./${repo_dir}"
+  target_dir="${ws_dir}/${repo_name}"
+  clone_repo_into_ws "$repo_spec" "$clone_url" "$repo_name" "$target_dir"
+  echo "$target_dir"
 }
 
 case "$action" in
@@ -140,6 +117,7 @@ case "$action" in
       local rc=$?
       trap - EXIT ERR
       if [[ "$start_ok" != 1 ]]; then
+        bead_ws_cleanup build "$id" >/dev/null 2>&1 || true
         bd label remove "$id" in-progress >/dev/null 2>&1 || true
         bd comment "$id" "BLOCKED: start failed: exit ${rc} at '${start_last_cmd}'" >/dev/null 2>&1 || true
         sync_forgejo
@@ -155,7 +133,8 @@ case "$action" in
     repo_spec="$(sed -n '1p' <<< "$meta")"
     parent="$(sed -n '2p' <<< "$meta")"
 
-    repo_dir="$(ensure_repo "$repo_spec")"
+    ws_dir="$(bead_ws_create build "$id")"
+    repo_dir="$(ensure_repo "$ws_dir" "$repo_spec")"
     if [[ -z "$parent" ]]; then
       parent="$(detect_root_branch "$repo_dir")"
     fi
@@ -175,6 +154,12 @@ case "$action" in
       echo "ERROR: parent branch '$parent' not found in $repo_dir" >&2
       exit 1
     fi
+
+    epic_id=""
+    if [[ "$parent" == epic/* ]]; then
+      epic_id="${parent#epic/}"
+    fi
+    bead_ws_clone_siblings "$ws_dir" "$repo_dir" "$id" "$epic_id"
 
     start_ok=1
     echo "=== [bead-build] CLAIMED & CHECKED OUT ==="
@@ -312,6 +297,7 @@ HITL-ACTUAL-CMD: ${hitl_cmd}"
     sync_forgejo
     echo "READY FOR REVIEW: $id branch=bead/$id parent=$parent commit=${sha}"
     git -C "$repo" status --short
+    bead_ws_cleanup build "$id"
     ;;
 
   *)
