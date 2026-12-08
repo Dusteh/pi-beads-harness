@@ -48,7 +48,7 @@ RUN luals_arch="$( [ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "x64" )" 
 # Create non-root agent user and workspace (under /home/agent so bd can write work.gate.lock)
 # Add to group 'node' (GID 1000) so interactive run-agent.sh can connect to host GID-1000 Wayland clipboard sockets.
 RUN useradd -m -s /bin/bash -G node agent \
-    && mkdir -p /home/agent/work /home/agent/.pi/agent/sessions /home/agent/.local/share/mise /home/agent/.cache/mise \
+    && mkdir -p /home/agent/work /home/agent/.pi/agent/sessions /home/agent/.pi/agent/scores /home/agent/.local/share/mise /home/agent/.cache/mise \
     && printf '\nexport PATH="/home/agent/.local/share/mise/shims:${PATH}"\n' >> /home/agent/.profile \
     && printf '\nexport PATH="/home/agent/.local/share/mise/shims:${PATH}"\n' >> /home/agent/.bashrc \
     && chown -R agent:agent /home/agent
@@ -67,13 +67,14 @@ COPY tools/bead_hitl.sh /usr/local/bin/bead-hitl
 COPY tools/hitl_output_check.py /usr/local/bin/hitl-output-check
 COPY tools/bead_quality.sh /usr/local/bin/bead-quality
 COPY tools/bead_reset_retry.sh /usr/local/bin/bead-reset-retry
-RUN chmod +x /usr/local/bin/hitl-output-check /usr/local/bin/entrypoint.sh /usr/local/bin/forgejo-sync /usr/local/bin/bead-review /usr/local/bin/bead-build /usr/local/bin/bead-verify /usr/local/bin/bead-hitl /usr/local/bin/bead-quality /usr/local/bin/bead-reset-retry
+COPY tools/repo_score.py /usr/local/bin/repo-score
+RUN chmod +x /usr/local/bin/hitl-output-check /usr/local/bin/entrypoint.sh /usr/local/bin/forgejo-sync /usr/local/bin/bead-review /usr/local/bin/bead-build /usr/local/bin/bead-verify /usr/local/bin/bead-hitl /usr/local/bin/bead-quality /usr/local/bin/bead-reset-retry /usr/local/bin/repo-score
 
 USER agent
 WORKDIR /home/agent/work
 
 # Verify all required CLIs work as the non-root agent user (fail build if any missing)
-RUN for cmd in pi bd mise bead-review bead-build bead-verify bead-hitl hitl-output-check bead-quality bead-reset-retry forgejo-sync lizard ruff jscpd lua-language-server lua5.1 luacheck ast-grep rg fd jq shellcheck git; do \
+RUN for cmd in pi bd mise bead-review bead-build bead-verify bead-hitl hitl-output-check bead-quality bead-reset-retry repo-score forgejo-sync lizard ruff jscpd lua-language-server lua5.1 luacheck ast-grep rg fd jq shellcheck git; do \
       command -v "$cmd" >/dev/null || { echo "MISSING: $cmd" >&2; exit 1; }; \
     done \
     && bd --version && mise --version && lua-language-server --version
