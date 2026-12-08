@@ -22,7 +22,9 @@ from typing import Any
 
 REPO_RE = re.compile(r"^Repo:\s*([A-Za-z0-9_.:/@-]+)", re.MULTILINE)
 BASE_BRANCH_RE = re.compile(r"^Base branch:\s*([A-Za-z0-9_./-]+)", re.MULTILINE)
-MANUAL_TEST_RE = re.compile(r"^Manual test \(HITL\):\s*(.+)$", re.MULTILINE | re.IGNORECASE)
+MANUAL_TEST_RE = re.compile(
+    r"^Manual test \(HITL\):\s*(.+)$", re.MULTILINE | re.IGNORECASE
+)
 READY_COMMENT_RE = re.compile(r"\bREADY FOR REVIEW:", re.IGNORECASE)
 REVIEW_FAILED_RE = re.compile(r"\bREVIEW FAILED\b", re.IGNORECASE)
 BLOCKED_COMMENT_RE = re.compile(r"^\s*BLOCKED:", re.IGNORECASE)
@@ -40,19 +42,16 @@ def run_cmd(cmd: list[str], cwd: str | None = None) -> tuple[int, str, str]:
 def parse_json_list(raw: str) -> list[dict[str, Any]]:
     idx = raw.find("[")
     if idx == -1:
-        idx_obj = raw.find("{")
-        if idx_obj == -1:
-            return []
-        try:
-            obj = json.loads(raw[idx_obj:])
-            return [obj] if isinstance(obj, dict) else []
-        except ValueError:
+        idx = raw.find("{")
+        if idx == -1:
             return []
     try:
         data = json.loads(raw[idx:])
-        return [x for x in data if isinstance(x, dict)] if isinstance(data, list) else []
     except ValueError:
         return []
+    if isinstance(data, dict):
+        return [data]
+    return [x for x in data if isinstance(x, dict)] if isinstance(data, list) else []
 
 
 def bd_json(args: list[str]) -> list[dict[str, Any]]:
@@ -83,36 +82,27 @@ def is_real_manual_test(text: str) -> bool:
 
 
 def repo_local_dir(repo_spec: str) -> str:
-    if not repo_spec:
-        return ""
     cleaned = repo_spec.removesuffix(".git").rstrip("/")
-    return cleaned.rsplit("/", 1)[-1] if "/" in cleaned else cleaned
+    return cleaned.rsplit("/", 1)[-1] if cleaned else ""
 
 
 def check_dirty_worktree(work_dir: str, local_dir: str) -> list[str]:
     if not work_dir or not local_dir:
         return []
-    work_path = Path(work_dir)
-    if not work_path.is_dir():
-        return []
-    repo_path = work_path / local_dir
+    repo_path = Path(work_dir) / local_dir
     if not (repo_path / ".git").exists():
         return []
     rc, out, _ = run_cmd(["git", "-C", str(repo_path), "status", "--short"])
-    if rc != 0:
-        return []
-    return [ln for ln in out.splitlines() if ln.strip()]
+    return [ln for ln in out.splitlines() if ln.strip()] if rc == 0 else []
 
 
 def sort_by_priority(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     def key(item: dict[str, Any]) -> tuple[int, str]:
-        prio = item.get("priority", 99)
         try:
-            pnum = int(prio)
+            pnum = int(item.get("priority", 99))
         except (TypeError, ValueError):
             pnum = 99
         return (pnum, str(item.get("id", "")))
-
     return sorted(items, key=key)
 
 
@@ -125,9 +115,7 @@ def get_issue(bead_id: str) -> dict[str, Any]:
 
 def get_comments(bead_id: str) -> list[dict[str, Any]]:
     rc, out, _ = run_cmd(["bd", "comments", bead_id, "--json"])
-    if rc != 0:
-        return []
-    return parse_json_list(out)
+    return parse_json_list(out) if rc == 0 else []
 
 
 def comment_text(c: dict[str, Any]) -> str:
@@ -135,11 +123,10 @@ def comment_text(c: dict[str, Any]) -> str:
 
 
 def has_ready_or_prior_review(comments: list[dict[str, Any]]) -> bool:
-    for c in comments:
-        txt = comment_text(c)
-        if READY_COMMENT_RE.search(txt) or REVIEW_FAILED_RE.search(txt):
-            return True
-    return False
+    return any(
+        READY_COMMENT_RE.search(t) or REVIEW_FAILED_RE.search(t)
+        for t in (comment_text(c) for c in comments)
+    )
 
 
 def scoped_forgejo_push(repo_slug: str, no_sync: bool) -> dict[str, Any]:
@@ -152,11 +139,24 @@ def scoped_forgejo_push(repo_slug: str, no_sync: bool) -> dict[str, Any]:
     slug = repo_slug.removesuffix(".git")
     rc, out, err = run_cmd(["forgejo-sync", "push", "--repo", slug])
     return {
-        "ran": True,
-        "repo": slug,
-        "ok": rc == 0,
+        "ran": True, "repo": slug, "ok": rc == 0,
         "output": (out.strip() or err.strip())[:300],
     }
+
+
+def _is_epic_child(issue: dict[str, Any], epic_id: str) -> bool:
+    iid = str(issue.get("id") or "")
+    if iid == epic_id or str(issue.get("issue_type") or "").lower() == "epic":
+        return False
+    return str(issue.get("parent") or "") == epic_id or iid.startswith(f"{epic_id}.")
+
+
+def _resolve_epic_repo(epic: dict[str, Any], children: list[dict[str, Any]]) -> str:
+    for item in (epic, *children):
+        repo = extract_repo(str(item.get("description") or ""))
+        if repo:
+            return repo
+    return ""
 
 
 def find_hygiene_ready_epic() -> dict[str, Any] | None:
@@ -168,29 +168,14 @@ def find_hygiene_ready_epic() -> dict[str, Any] | None:
         eid = str(epic.get("id") or "")
         if not eid:
             continue
-        children = [
-            it for it in all_issues
-            if str(it.get("id") or "") != eid
-            and (
-                str(it.get("parent") or "") == eid
-                or str(it.get("id") or "").startswith(f"{eid}.")
-            )
-            and str(it.get("issue_type") or "").lower() != "epic"
-        ]
-        if not children:
-            continue
-        if all(str(ch.get("status") or "").lower() == "closed" for ch in children):
-            repo = extract_repo(str(epic.get("description") or ""))
-            if not repo:
-                for ch in children:
-                    repo = extract_repo(str(ch.get("description") or ""))
-                    if repo:
-                        break
+        children = [it for it in all_issues if _is_epic_child(it, eid)]
+        if children and all(
+            str(ch.get("status") or "").lower() == "closed" for ch in children
+        ):
+            repo = _resolve_epic_repo(epic, children)
             return {
-                "epic_id": eid,
-                "title": str(epic.get("title") or ""),
-                "repo": repo,
-                "local_dir": repo_local_dir(repo),
+                "epic_id": eid, "title": str(epic.get("title") or ""),
+                "repo": repo, "local_dir": repo_local_dir(repo),
                 "closed_children": len(children),
             }
     return None
@@ -202,20 +187,22 @@ def make_dispatch_prompt(action: str, bead_id: str, repo: str, local_dir: str) -
         return (
             f"Implement bead {bead_id}{ctx} following the strict TDD builder workflow "
             "(bead-build start -> Red -> Green -> bead-verify -> bead-build submit), "
-            "working strictly inside the ephemeral repo= path emitted by bead-build start. "
-            "Do not self-close."
+            "working strictly inside the ephemeral repo= path emitted by "
+            "bead-build start. Do not self-close."
         )
     if action == "review":
         ctx = f" (Repo: {repo})" if repo else ""
         return (
             f"Review bead {bead_id}{ctx} following the reviewer merge-gate workflow "
             "(bead-review start -> evaluate 4 criteria -> bead-review pass|hitl|fail), "
-            "working strictly inside the ephemeral repo= path emitted by bead-review start."
+            "working strictly inside the ephemeral repo= path emitted by "
+            "bead-review start."
         )
     ctx = f" (Repo: {repo}, local dir: {local_dir})" if repo else ""
     return (
         f"Run epic hygiene audit for epic {bead_id}{ctx}: sync root branch, run full "
-        "verify/lint, file chore beads for any hygiene findings, or open the epic PR if clean."
+        "verify/lint, file chore beads for any hygiene findings, "
+        "or open the epic PR if clean."
     )
 
 
@@ -223,9 +210,7 @@ def pick_next_bead(explicit_bead: str | None) -> tuple[str, str, dict[str, Any]]
     if explicit_bead:
         issue = get_issue(explicit_bead)
         labels = set(issue.get("labels") or [])
-        if "needs-review" in labels:
-            return ("review", "explicit", issue)
-        return ("build", "explicit", issue)
+        return ("review" if "needs-review" in labels else "build", "explicit", issue)
 
     bugs = sort_by_priority(
         bd_json(["ready", "--type", "bug", f"--exclude-label={EXCLUDE_UNBUILT}"])
@@ -249,60 +234,63 @@ def pick_next_bead(explicit_bead: str | None) -> tuple[str, str, dict[str, Any]]
     if tasks:
         return ("build", "task", tasks[0])
 
-    chores_by_type = bd_json(["ready", "--type", "chore", f"--exclude-label={EXCLUDE_CHORES}"])
-    chores_by_label = bd_json([
-        "ready", "--label", "chore", "--exclude-type=epic", f"--exclude-label={EXCLUDE_CHORES}",
-    ])
-    merged = {str(it.get("id")): it for it in (*chores_by_type, *chores_by_label) if it.get("id")}
+    excl_chores = f"--exclude-label={EXCLUDE_CHORES}"
+    chores_by_type = bd_json(["ready", "--type", "chore", excl_chores])
+    chores_by_label = bd_json(
+        ["ready", "--label", "chore", "--exclude-type=epic", excl_chores]
+    )
+    merged = {
+        str(it["id"]): it for it in (*chores_by_type, *chores_by_label) if it.get("id")
+    }
     if merged:
         return ("build", "chore", sort_by_priority(list(merged.values()))[0])
     return None
 
 
-def cmd_next(args: argparse.Namespace) -> dict[str, Any]:
-    in_progress = [
-        it for it in bd_json(["list", "--label", "in-progress"])
+def _open_labeled(label: str) -> list[dict[str, Any]]:
+    return [
+        it for it in bd_json(["list", "--label", label])
         if str(it.get("status") or "").lower() != "closed"
     ]
+
+
+def _drained_action(
+    skip_hygiene: bool, needs_hitl: list[dict[str, Any]]
+) -> dict[str, Any]:
+    epic = None if skip_hygiene else find_hygiene_ready_epic()
+    if not epic:
+        return {"action": "stop", "reason": "queue_drained", "needs_hitl": needs_hitl}
+    return {
+        "action": "hygiene", "agent": "hygiene", "queue": "epic-hygiene",
+        "bead_id": epic["epic_id"], "title": epic["title"],
+        "repo": epic["repo"], "local_dir": epic["local_dir"],
+        "needs_hitl": needs_hitl,
+        "prompt": make_dispatch_prompt(
+            "hygiene", epic["epic_id"], epic["repo"], epic["local_dir"]
+        ),
+    }
+
+
+def cmd_next(args: argparse.Namespace) -> dict[str, Any]:
+    in_progress = _open_labeled("in-progress")
     needs_hitl = [
         {"id": it.get("id"), "title": it.get("title")}
-        for it in bd_json(["list", "--label", "needs-hitl"])
-        if str(it.get("status") or "").lower() != "closed"
+        for it in _open_labeled("needs-hitl")
     ]
     if in_progress:
-        first = in_progress[0]
+        orphans = [{"id": x.get("id"), "title": x.get("title")} for x in in_progress]
         return {
             "action": "stop",
             "reason": "orphaned_in_progress",
-            "bead_id": first.get("id"),
-            "orphans": [{"id": x.get("id"), "title": x.get("title")} for x in in_progress],
+            "bead_id": in_progress[0].get("id"),
+            "orphans": orphans,
             "needs_hitl": needs_hitl,
             "hint": "Stop and ask user how to recover (e.g. bead-reset-retry <id>).",
         }
 
     picked = pick_next_bead(args.bead)
     if picked is None:
-        if not args.skip_hygiene:
-            epic = find_hygiene_ready_epic()
-            if epic:
-                return {
-                    "action": "hygiene",
-                    "agent": "hygiene",
-                    "queue": "epic-hygiene",
-                    "bead_id": epic["epic_id"],
-                    "title": epic["title"],
-                    "repo": epic["repo"],
-                    "local_dir": epic["local_dir"],
-                    "needs_hitl": needs_hitl,
-                    "prompt": make_dispatch_prompt(
-                        "hygiene", epic["epic_id"], epic["repo"], epic["local_dir"]
-                    ),
-                }
-        return {
-            "action": "stop",
-            "reason": "queue_drained",
-            "needs_hitl": needs_hitl,
-        }
+        return _drained_action(args.skip_hygiene, needs_hitl)
 
     action, queue, issue = picked
     bead_id = str(issue.get("id") or "")
@@ -312,31 +300,19 @@ def cmd_next(args: argparse.Namespace) -> dict[str, Any]:
     local_dir = repo_local_dir(repo)
 
     if action == "build":
-        # Ephemeral workspaces do not require a persistent checkout in work_dir;
-        # only stop if a legacy local checkout exists there with uncommitted changes.
         dirty = check_dirty_worktree(args.work_dir, local_dir)
         if dirty:
             return {
-                "action": "stop",
-                "reason": "dirty_worktree",
-                "bead_id": bead_id,
-                "repo": repo,
-                "local_dir": local_dir,
-                "dirty_files": dirty[:20],
-                "needs_hitl": needs_hitl,
+                "action": "stop", "reason": "dirty_worktree",
+                "bead_id": bead_id, "repo": repo, "local_dir": local_dir,
+                "dirty_files": dirty[:20], "needs_hitl": needs_hitl,
             }
 
-    agent = "builder" if action == "build" else "reviewer"
     return {
-        "action": action,
-        "agent": agent,
-        "queue": queue,
-        "bead_id": bead_id,
-        "title": str(full.get("title") or ""),
-        "repo": repo,
-        "local_dir": local_dir,
-        "base_branch": extract_base_branch(desc),
-        "needs_hitl": needs_hitl,
+        "action": action, "agent": "builder" if action == "build" else "reviewer",
+        "queue": queue, "bead_id": bead_id, "title": str(full.get("title") or ""),
+        "repo": repo, "local_dir": local_dir,
+        "base_branch": extract_base_branch(desc), "needs_hitl": needs_hitl,
         "prompt": make_dispatch_prompt(action, bead_id, repo, local_dir),
     }
 
@@ -349,39 +325,29 @@ def cmd_post_build(args: argparse.Namespace) -> dict[str, Any]:
     comments = get_comments(args.bead_id)
 
     if "needs-review" in labels and "in-progress" not in labels:
-        sync = scoped_forgejo_push(repo, args.no_sync)
         return {
-            "status": "ready_for_review",
-            "next_action": "review",
-            "bead_id": args.bead_id,
-            "repo": repo,
-            "sync": sync,
+            "status": "ready_for_review", "next_action": "review",
+            "bead_id": args.bead_id, "repo": repo,
+            "sync": scoped_forgejo_push(repo, args.no_sync),
         }
 
-    latest_blocked = ""
-    for c in reversed(comments):
-        txt = comment_text(c).strip()
-        if BLOCKED_COMMENT_RE.match(txt):
-            latest_blocked = txt
-            break
+    texts = (comment_text(c).strip() for c in reversed(comments))
+    latest_blocked = next((t for t in texts if BLOCKED_COMMENT_RE.match(t)), "")
 
     if latest_blocked:
         return {
-            "status": "blocked",
-            "next_action": "stop",
-            "bead_id": args.bead_id,
-            "repo": repo,
-            "blocked_reason": latest_blocked[:400],
-            "labels": sorted(labels),
+            "status": "blocked", "next_action": "stop",
+            "bead_id": args.bead_id, "repo": repo,
+            "blocked_reason": latest_blocked[:400], "labels": sorted(labels),
         }
 
     return {
-        "status": "protocol_violation",
-        "next_action": "stop",
-        "bead_id": args.bead_id,
-        "repo": repo,
-        "reason": "Builder did not swap in-progress -> needs-review (and filed no BLOCKED comment).",
-        "labels": sorted(labels),
+        "status": "protocol_violation", "next_action": "stop",
+        "bead_id": args.bead_id, "repo": repo, "labels": sorted(labels),
+        "reason": (
+            "Builder did not swap in-progress -> needs-review "
+            "(and filed no BLOCKED comment)."
+        ),
     }
 
 
@@ -389,15 +355,13 @@ def open_blocking_bugs(bead_id: str) -> list[str]:
     rc, out, _ = run_cmd(["bd", "dep", "list", bead_id, "--direction=down", "--json"])
     if rc != 0:
         return []
-    bugs = []
-    for dep in parse_json_list(out):
-        if (
-            str(dep.get("issue_type") or "").lower() == "bug"
-            and str(dep.get("status") or "").lower() != "closed"
-            and dep.get("id")
-        ):
-            bugs.append(str(dep["id"]))
-    return bugs
+    return [
+        str(dep["id"])
+        for dep in parse_json_list(out)
+        if dep.get("id")
+        and str(dep.get("issue_type") or "").lower() == "bug"
+        and str(dep.get("status") or "").lower() != "closed"
+    ]
 
 
 def cmd_post_review(args: argparse.Namespace) -> dict[str, Any]:
@@ -419,19 +383,19 @@ def cmd_post_review(args: argparse.Namespace) -> dict[str, Any]:
     else:
         outcome, next_action, blockers = "protocol_violation", "stop", []
 
-    sync = scoped_forgejo_push(repo, args.no_sync) if outcome != "protocol_violation" else {"ran": False}
+    if outcome == "protocol_violation":
+        sync: dict[str, Any] = {"ran": False}
+    else:
+        sync = scoped_forgejo_push(repo, args.no_sync)
     result: dict[str, Any] = {
-        "outcome": outcome,
-        "next_action": next_action,
-        "bead_id": args.bead_id,
-        "repo": repo,
-        "status": status,
-        "labels": sorted(labels),
-        "blocking_bugs": blockers,
-        "sync": sync,
+        "outcome": outcome, "next_action": next_action,
+        "bead_id": args.bead_id, "repo": repo, "status": status,
+        "labels": sorted(labels), "blocking_bugs": blockers, "sync": sync,
     }
     if outcome == "protocol_violation":
-        result["reason"] = "Reviewer did not close bead, add needs-hitl, or file a blocking open bug."
+        result["reason"] = (
+            "Reviewer did not close bead, add needs-hitl, or file a blocking open bug."
+        )
     return result
 
 
@@ -454,30 +418,44 @@ def cmd_report(_args: argparse.Namespace) -> dict[str, Any]:
             upcoming_hitl.append(entry)
 
     return {
-        "needs_hitl": needs_hitl,
-        "upcoming_hitl": upcoming_hitl,
+        "needs_hitl": needs_hitl, "upcoming_hitl": upcoming_hitl,
         "open_count": len(open_issues),
     }
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Deterministic orchestrator control plane")
+    parser = argparse.ArgumentParser(
+        description="Deterministic orchestrator control plane"
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_next = sub.add_parser("next", help="Run pre-flight checks and pick the next deterministic action")
+    p_next = sub.add_parser(
+        "next", help="Run pre-flight checks and pick the next deterministic action"
+    )
     p_next.add_argument("--bead", default=None, help="Optional explicit bead ID")
     p_next.add_argument(
         "--work-dir",
         default=os.getcwd(),
-        help="Optional workspace root (no persistent clones required; only checks legacy checkouts if present)",
+        help=(
+            "Optional workspace root (no persistent clones required; "
+            "only checks legacy checkouts if present)"
+        ),
     )
-    p_next.add_argument("--skip-hygiene", action="store_true", help="Do not suggest epic hygiene when queues drain")
+    p_next.add_argument(
+        "--skip-hygiene",
+        action="store_true",
+        help="Do not suggest epic hygiene when queues drain",
+    )
 
-    p_pb = sub.add_parser("post-build", help="Validate builder handoff and sync bead repo")
+    p_pb = sub.add_parser(
+        "post-build", help="Validate builder handoff and sync bead repo"
+    )
     p_pb.add_argument("bead_id")
     p_pb.add_argument("--no-sync", action="store_true")
 
-    p_pr = sub.add_parser("post-review", help="Validate reviewer outcome and sync bead repo")
+    p_pr = sub.add_parser(
+        "post-review", help="Validate reviewer outcome and sync bead repo"
+    )
     p_pr.add_argument("bead_id")
     p_pr.add_argument("--no-sync", action="store_true")
 
@@ -492,8 +470,9 @@ def main(argv: list[str] | None = None) -> int:
     }
     try:
         out = handlers[args.cmd](args)
-    except Exception as exc:
-        print(json.dumps({"action": "stop", "reason": "error", "error": str(exc)}), file=sys.stdout)
+    except Exception as exc:  # noqa: BLE001
+        err = {"action": "stop", "reason": "error", "error": str(exc)}
+        print(json.dumps(err), file=sys.stdout)
         return 1
     print(json.dumps(out, indent=2))
     return 0
