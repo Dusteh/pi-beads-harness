@@ -281,7 +281,15 @@ def ensure_repo(slug: str, repo_dir: str | None) -> Path:
             text=True,
         )
         subprocess.run(
-            ["git", "-C", str(target), "checkout", "--quiet", "--detach", "origin/HEAD"],
+            [
+                "git",
+                "-C",
+                str(target),
+                "checkout",
+                "--quiet",
+                "--detach",
+                "origin/HEAD",
+            ],
             check=False,
             capture_output=True,
             text=True,

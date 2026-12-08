@@ -53,10 +53,13 @@ def validate_prompt_document(
         raise ValueError("Prompt frontmatter missing non-empty 'description'")
     if meta.get("argument-hint") != expected_hint:
         raise ValueError(
-            f"Expected argument-hint {expected_hint!r}, got {meta.get('argument-hint')!r}"
+            f"Expected argument-hint {expected_hint!r}, "
+            f"got {meta.get('argument-hint')!r}"
         )
     if expected_cli not in body:
-        raise ValueError(f"Prompt body missing expected CLI delegation: {expected_cli!r}")
+        raise ValueError(
+            f"Prompt body missing expected CLI delegation: {expected_cli!r}"
+        )
     return meta, body
 
 
@@ -76,7 +79,9 @@ class TestFrontmatterValidationEdgeCases(unittest.TestCase):
             parse_frontmatter("---\nnot-a-key-value-pair\n---\nbody\n")
 
     def test_validate_prompt_rejects_missing_cli_or_hint(self) -> None:
-        sample = '---\ndescription: "test"\nargument-hint: "<wrong>"\n---\nno cli here\n'
+        sample = (
+            '---\ndescription: "test"\nargument-hint: "<wrong>"\n---\nno cli here\n'
+        )
         with self.assertRaises(ValueError):
             validate_prompt_document(
                 sample,
