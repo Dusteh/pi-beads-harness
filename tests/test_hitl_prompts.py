@@ -116,7 +116,9 @@ def validate_hitl_prompt(text: str) -> tuple[dict[str, str], str]:
 
 
 def validate_planner_hitl_contract(text: str) -> tuple[dict[str, str], str]:
-    """Validate planner.md / plan-loop.md HITL acceptance vs work-instruction separation."""
+    """Validate planner.md / plan-loop.md HITL acceptance vs work-instruction
+    separation.
+    """
     meta, body = parse_frontmatter(text)
 
     if not meta.get("description"):
@@ -163,7 +165,8 @@ def validate_planner_hitl_contract(text: str) -> tuple[dict[str, str], str]:
 
     if "needs-hitl" not in body:
         raise ValueError(
-            "Missing 'needs-hitl' transition context for reviewer-posted HITL instructions"
+            "Missing 'needs-hitl' transition context for reviewer-posted "
+            "HITL instructions"
         )
 
     return meta, body
@@ -191,12 +194,14 @@ def validate_hitl_reporting_prompt(text: str) -> tuple[dict[str, str], str]:
 
     if "needs-hitl" not in body or "needs_hitl" not in body:
         raise ValueError(
-            "Prompt must reference both 'needs_hitl' report entries and 'needs-hitl' label"
+            "Prompt must reference both 'needs_hitl' report entries and "
+            "'needs-hitl' label"
         )
 
     if not REVIEWER_POSTED_HITL_COMMENT_RE.search(body):
         raise ValueError(
-            "Prompt must require a reviewer-posted HITL comment for ACTION NEEDED (HITL)"
+            "Prompt must require a reviewer-posted HITL comment for "
+            "ACTION NEEDED (HITL)"
         )
 
     if "/hitl <id> pass|fail" not in body:
