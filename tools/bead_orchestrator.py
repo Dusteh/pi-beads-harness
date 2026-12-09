@@ -2,7 +2,8 @@
 """Deterministic orchestrator control plane for pi-beads-harness.
 
 Replaces ad-hoc LLM bash polling with a single state-machine CLI:
-  bead-orch next [--bead <id>] [--work-dir <dir>] [--skip-hygiene]
+  bead-orch next [--bead <id>] [--epic <id>] [--repo <owner/repo>]
+                 [--work-dir <dir>] [--skip-hygiene]
   bead-orch post-build <id> [--no-sync]
   bead-orch post-review <id> [--no-sync]
   bead-orch report
@@ -13,288 +14,148 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+_LIB_DIR = str(Path(__file__).resolve().parent / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+
+import orch_bd  # noqa: E402
+import orch_dispatch  # noqa: E402
+import orch_scope  # noqa: E402
+from orch_bd import (  # noqa: E402
+    BASE_BRANCH_RE,
+    BLOCKED_COMMENT_RE,
+    MANUAL_TEST_RE,
+    READY_COMMENT_RE,
+    REPO_RE,
+    REVIEW_FAILED_RE,
+    comment_text,
+    extract_base_branch,
+    extract_manual_test,
+    extract_repo,
+    has_ready_or_prior_review,
+    is_real_manual_test,
+    parse_json_list,
+    repo_local_dir,
+    sort_by_priority,
+)
+from orch_dispatch import (  # noqa: E402
+    EXCLUDE_CHORES,
+    EXCLUDE_TASKS,
+    EXCLUDE_UNBUILT,
+    P0_RANK,
+    make_dispatch_prompt,
+)
 from process_triage import triage_process_blocker  # noqa: E402
 
-REPO_RE = re.compile(r"^Repo:\s*([A-Za-z0-9_.:/@-]+)", re.MULTILINE)
-BASE_BRANCH_RE = re.compile(r"^Base branch:\s*([A-Za-z0-9_./-]+)", re.MULTILINE)
-MANUAL_TEST_RE = re.compile(
-    r"^Manual test \(HITL\):\s*(.+)$", re.MULTILINE | re.IGNORECASE
-)
-READY_COMMENT_RE = re.compile(r"\bREADY FOR REVIEW:", re.IGNORECASE)
-REVIEW_FAILED_RE = re.compile(r"\bREVIEW FAILED\b", re.IGNORECASE)
-BLOCKED_COMMENT_RE = re.compile(r"^\s*BLOCKED:", re.IGNORECASE)
+_resolve_epic_repo = orch_dispatch.resolve_epic_repo
 
-EXCLUDE_UNBUILT = "in-progress,needs-review,needs-hitl,needs-plan,needs-decompose"
-EXCLUDE_TASKS = f"{EXCLUDE_UNBUILT},external,chore"
-EXCLUDE_CHORES = f"{EXCLUDE_UNBUILT},external"
+__all__ = [
+    "BASE_BRANCH_RE",
+    "BLOCKED_COMMENT_RE",
+    "EXCLUDE_CHORES",
+    "EXCLUDE_TASKS",
+    "EXCLUDE_UNBUILT",
+    "MANUAL_TEST_RE",
+    "P0_RANK",
+    "READY_COMMENT_RE",
+    "REPO_RE",
+    "REVIEW_FAILED_RE",
+    "bd_json",
+    "check_dirty_worktree",
+    "cmd_next",
+    "cmd_post_build",
+    "cmd_post_review",
+    "cmd_report",
+    "comment_text",
+    "extract_base_branch",
+    "extract_manual_test",
+    "extract_repo",
+    "find_hygiene_ready_epic",
+    "get_comments",
+    "get_issue",
+    "has_ready_or_prior_review",
+    "is_real_manual_test",
+    "main",
+    "make_dispatch_prompt",
+    "open_blocking_bugs",
+    "parse_json_list",
+    "pick_next_bead",
+    "repo_local_dir",
+    "run_cmd",
+    "scoped_forgejo_push",
+    "sort_by_priority",
+]
 
 
 def run_cmd(cmd: list[str], cwd: str | None = None) -> tuple[int, str, str]:
-    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-    return res.returncode, res.stdout, res.stderr
-
-
-def parse_json_list(raw: str) -> list[dict[str, Any]]:
-    idx = raw.find("[")
-    if idx == -1:
-        idx = raw.find("{")
-        if idx == -1:
-            return []
-    try:
-        data = json.loads(raw[idx:])
-    except ValueError:
-        return []
-    if isinstance(data, dict):
-        return [data]
-    return [x for x in data if isinstance(x, dict)] if isinstance(data, list) else []
+    return orch_bd.default_run_cmd(cmd, cwd=cwd)
 
 
 def bd_json(args: list[str]) -> list[dict[str, Any]]:
-    rc, out, err = run_cmd(["bd", *args, "--json"])
-    if rc != 0:
-        raise RuntimeError(f"bd {' '.join(args)} failed (rc={rc}): {err.strip()}")
-    return parse_json_list(out)
-
-
-def extract_repo(desc: str) -> str:
-    m = REPO_RE.search(desc or "")
-    return m.group(1).rstrip("/") if m else ""
-
-
-def extract_base_branch(desc: str) -> str:
-    m = BASE_BRANCH_RE.search(desc or "")
-    return m.group(1).strip() if m else ""
-
-
-def extract_manual_test(desc: str) -> str:
-    m = MANUAL_TEST_RE.search(desc or "")
-    return m.group(1).strip() if m else ""
-
-
-def is_real_manual_test(text: str) -> bool:
-    t = text.strip().lower().rstrip(".")
-    return bool(t) and t not in ("none", "n/a", "na", "no", "-")
-
-
-def repo_local_dir(repo_spec: str) -> str:
-    cleaned = repo_spec.removesuffix(".git").rstrip("/")
-    return cleaned.rsplit("/", 1)[-1] if cleaned else ""
+    return orch_bd.bd_json(args, run_cmd=run_cmd)
 
 
 def check_dirty_worktree(work_dir: str, local_dir: str) -> list[str]:
-    if not work_dir or not local_dir:
-        return []
-    repo_path = Path(work_dir) / local_dir
-    if not (repo_path / ".git").exists():
-        return []
-    rc, out, _ = run_cmd(["git", "-C", str(repo_path), "status", "--short"])
-    return [ln for ln in out.splitlines() if ln.strip()] if rc == 0 else []
-
-
-def sort_by_priority(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    def key(item: dict[str, Any]) -> tuple[int, str]:
-        try:
-            pnum = int(item.get("priority", 99))
-        except (TypeError, ValueError):
-            pnum = 99
-        return (pnum, str(item.get("id", "")))
-    return sorted(items, key=key)
+    return orch_bd.check_dirty_worktree(work_dir, local_dir, run_cmd=run_cmd)
 
 
 def get_issue(bead_id: str) -> dict[str, Any]:
-    items = bd_json(["show", bead_id])
-    if not items:
-        raise RuntimeError(f"Bead not found: {bead_id}")
-    return items[0]
+    return orch_bd.get_issue(bead_id, run_cmd=run_cmd)
 
 
 def get_comments(bead_id: str) -> list[dict[str, Any]]:
-    rc, out, _ = run_cmd(["bd", "comments", bead_id, "--json"])
-    return parse_json_list(out) if rc == 0 else []
-
-
-def comment_text(c: dict[str, Any]) -> str:
-    return str(c.get("text") or c.get("body") or "")
-
-
-def has_ready_or_prior_review(comments: list[dict[str, Any]]) -> bool:
-    return any(
-        READY_COMMENT_RE.search(t) or REVIEW_FAILED_RE.search(t)
-        for t in (comment_text(c) for c in comments)
-    )
+    return orch_bd.get_comments(bead_id, run_cmd=run_cmd)
 
 
 def scoped_forgejo_push(repo_slug: str, no_sync: bool) -> dict[str, Any]:
-    if no_sync:
-        return {"ran": False, "reason": "disabled"}
-    if not shutil.which("forgejo-sync"):
-        return {"ran": False, "reason": "not_installed"}
-    if not repo_slug or "/" not in repo_slug:
-        return {"ran": False, "reason": "no_owner_repo_slug"}
-    slug = repo_slug.removesuffix(".git")
-    rc, out, err = run_cmd(["forgejo-sync", "push", "--repo", slug])
-    return {
-        "ran": True, "repo": slug, "ok": rc == 0,
-        "output": (out.strip() or err.strip())[:300],
-    }
+    return orch_bd.scoped_forgejo_push(repo_slug, no_sync, run_cmd=run_cmd)
 
 
-def _is_epic_child(issue: dict[str, Any], epic_id: str) -> bool:
-    iid = str(issue.get("id") or "")
-    if iid == epic_id or str(issue.get("issue_type") or "").lower() == "epic":
-        return False
-    return str(issue.get("parent") or "") == epic_id or iid.startswith(f"{epic_id}.")
+def find_hygiene_ready_epic(
+    epic_id: str | None = None, repo: str | None = None
+) -> dict[str, Any] | None:
+    return orch_dispatch.find_hygiene_ready_epic(epic_id, repo, bd_json=bd_json)
 
 
-def _resolve_epic_repo(epic: dict[str, Any], children: list[dict[str, Any]]) -> str:
-    for item in (epic, *children):
-        repo = extract_repo(str(item.get("description") or ""))
-        if repo:
-            return repo
-    return ""
+def _pick_p0_fix(
+    epic_id: str | None = None, repo: str | None = None
+) -> dict[str, Any] | None:
+    return orch_dispatch.pick_p0_fix(epic_id, repo, bd_json=bd_json)
 
 
-def find_hygiene_ready_epic() -> dict[str, Any] | None:
-    epics = sort_by_priority(bd_json(["list", "--type", "epic", "--status", "open"]))
-    if not epics:
-        return None
-    all_issues = bd_json(["list", "--all"])
-    for epic in epics:
-        eid = str(epic.get("id") or "")
-        if not eid:
-            continue
-        children = [it for it in all_issues if _is_epic_child(it, eid)]
-        if children and all(
-            str(ch.get("status") or "").lower() == "closed" for ch in children
-        ):
-            repo = _resolve_epic_repo(epic, children)
-            return {
-                "epic_id": eid, "title": str(epic.get("title") or ""),
-                "repo": repo, "local_dir": repo_local_dir(repo),
-                "closed_children": len(children),
-            }
-    return None
-
-
-def make_dispatch_prompt(action: str, bead_id: str, repo: str, local_dir: str) -> str:
-    if action == "build":
-        ctx = f" (Repo: {repo})" if repo else ""
-        return (
-            f"Implement bead {bead_id}{ctx} following the strict TDD builder workflow "
-            "(bead-build start -> Red -> Green -> bead-verify -> bead-build submit), "
-            "working strictly inside the ephemeral repo= path emitted by "
-            "bead-build start. Do not self-close."
-        )
-    if action == "review":
-        ctx = f" (Repo: {repo})" if repo else ""
-        return (
-            f"Review bead {bead_id}{ctx} following the reviewer merge-gate workflow "
-            "(bead-review start -> evaluate 4 criteria -> bead-review pass|hitl|fail), "
-            "working strictly inside the ephemeral repo= path emitted by "
-            "bead-review start."
-        )
-    ctx = f" (Repo: {repo}, local dir: {local_dir})" if repo else ""
-    return (
-        f"Run epic hygiene audit for epic {bead_id}{ctx}: sync root branch, run full "
-        "verify/lint, file chore beads for any hygiene findings, "
-        "or open the epic PR if clean."
+def pick_next_bead(
+    explicit_bead: str | None, epic_id: str | None = None, repo: str | None = None
+) -> tuple[str, str, dict[str, Any]] | None:
+    return orch_dispatch.pick_next_bead(
+        explicit_bead, epic_id, repo, bd_json=bd_json, run_cmd=run_cmd
     )
-
-
-P0_RANK = {"bug": 0, "chore": 1, "task": 2}
-
-
-def _pick_p0_fix() -> dict[str, Any] | None:
-    cmd = ["ready", "--exclude-type=epic", f"--exclude-label={EXCLUDE_CHORES}"]
-    p0 = [
-        it for it in bd_json(cmd)
-        if str(it.get("priority", "")) == "0"
-        and str(it.get("issue_type") or "").lower() in P0_RANK
-    ]
-    if not p0:
-        return None
-    return min(p0, key=lambda x: (P0_RANK[str(x["issue_type"]).lower()], x["id"]))
-
-
-def pick_next_bead(explicit_bead: str | None) -> tuple[str, str, dict[str, Any]] | None:
-    if explicit_bead:
-        issue = get_issue(explicit_bead)
-        labels = set(issue.get("labels") or [])
-        return ("review" if "needs-review" in labels else "build", "explicit", issue)
-
-    p0_fix = _pick_p0_fix()
-    if p0_fix:
-        return ("build", "p0_process_fix", p0_fix)
-
-    bugs = sort_by_priority(
-        bd_json(["ready", "--type", "bug", f"--exclude-label={EXCLUDE_UNBUILT}"])
-    )
-    if bugs:
-        return ("build", "bug", bugs[0])
-
-    reviews = sort_by_priority(bd_json(["ready", "--label", "needs-review"]))
-    if reviews:
-        cand = reviews[0]
-        cid = str(cand.get("id") or "")
-        ctype = str(cand.get("issue_type") or "").lower()
-        if ctype == "bug" and not has_ready_or_prior_review(get_comments(cid)):
-            run_cmd(["bd", "label", "remove", cid, "needs-review"])
-            return ("build", "bug_stale_review_stripped", cand)
-        return ("review", "needs-review", cand)
-
-    tasks = sort_by_priority(
-        bd_json(["ready", "--type", "task", f"--exclude-label={EXCLUDE_TASKS}"])
-    )
-    if tasks:
-        return ("build", "task", tasks[0])
-
-    excl_chores = f"--exclude-label={EXCLUDE_CHORES}"
-    chores_by_type = bd_json(["ready", "--type", "chore", excl_chores])
-    chores_by_label = bd_json(
-        ["ready", "--label", "chore", "--exclude-type=epic", excl_chores]
-    )
-    merged = {
-        str(it["id"]): it for it in (*chores_by_type, *chores_by_label) if it.get("id")
-    }
-    if merged:
-        return ("build", "chore", sort_by_priority(list(merged.values()))[0])
-    return None
 
 
 def _open_labeled(label: str) -> list[dict[str, Any]]:
-    return [
-        it for it in bd_json(["list", "--label", label])
-        if str(it.get("status") or "").lower() != "closed"
-    ]
+    return orch_bd.open_labeled(label, run_cmd=run_cmd)
 
 
 def _drained_action(
-    skip_hygiene: bool, needs_hitl: list[dict[str, Any]]
+    skip_hygiene: bool,
+    needs_hitl: list[dict[str, Any]],
+    epic_id: str | None = None,
+    repo: str | None = None,
 ) -> dict[str, Any]:
-    epic = None if skip_hygiene else find_hygiene_ready_epic()
-    if not epic:
-        return {"action": "stop", "reason": "queue_drained", "needs_hitl": needs_hitl}
-    return {
-        "action": "hygiene", "agent": "hygiene", "queue": "epic-hygiene",
-        "bead_id": epic["epic_id"], "title": epic["title"],
-        "repo": epic["repo"], "local_dir": epic["local_dir"],
-        "needs_hitl": needs_hitl,
-        "prompt": make_dispatch_prompt(
-            "hygiene", epic["epic_id"], epic["repo"], epic["local_dir"]
-        ),
-    }
+    return orch_dispatch.drained_action(
+        skip_hygiene, needs_hitl, epic_id, repo, bd_json=bd_json
+    )
 
 
 def cmd_next(args: argparse.Namespace) -> dict[str, Any]:
-    in_progress = _open_labeled("in-progress")
+    epic_id = getattr(args, "epic", None)
+    repo_scope = getattr(args, "repo", None)
+    in_progress = orch_scope.filter_candidates(
+        _open_labeled("in-progress"), epic_id, repo_scope, extract_repo
+    )
     needs_hitl = [
         {"id": it.get("id"), "title": it.get("title")}
         for it in _open_labeled("needs-hitl")
@@ -302,17 +163,15 @@ def cmd_next(args: argparse.Namespace) -> dict[str, Any]:
     if in_progress:
         orphans = [{"id": x.get("id"), "title": x.get("title")} for x in in_progress]
         return {
-            "action": "stop",
-            "reason": "orphaned_in_progress",
-            "bead_id": in_progress[0].get("id"),
-            "orphans": orphans,
+            "action": "stop", "reason": "orphaned_in_progress",
+            "bead_id": in_progress[0].get("id"), "orphans": orphans,
             "needs_hitl": needs_hitl,
             "hint": "Stop and ask user how to recover (e.g. bead-reset-retry <id>).",
         }
 
-    picked = pick_next_bead(args.bead)
+    picked = pick_next_bead(args.bead, epic_id=epic_id, repo=repo_scope)
     if picked is None:
-        return _drained_action(args.skip_hygiene, needs_hitl)
+        return _drained_action(args.skip_hygiene, needs_hitl, epic_id, repo_scope)
 
     action, queue, issue = picked
     bead_id = str(issue.get("id") or "")
@@ -391,16 +250,7 @@ def cmd_post_build(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def open_blocking_bugs(bead_id: str) -> list[str]:
-    rc, out, _ = run_cmd(["bd", "dep", "list", bead_id, "--direction=down", "--json"])
-    if rc != 0:
-        return []
-    return [
-        str(dep["id"])
-        for dep in parse_json_list(out)
-        if dep.get("id")
-        and str(dep.get("issue_type") or "").lower() == "bug"
-        and str(dep.get("status") or "").lower() != "closed"
-    ]
+    return orch_bd.open_blocking_bugs(bead_id, run_cmd=run_cmd)
 
 
 def cmd_post_review(args: argparse.Namespace) -> dict[str, Any]:
@@ -468,6 +318,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_next = sub.add_parser("next", help="Pick the next deterministic action")
     p_next.add_argument("--bead", default=None, help="Optional explicit bead ID")
+    p_next.add_argument("--epic", default=None, help="Optional epic ID scope filter")
+    p_next.add_argument("--repo", default=None, help="Optional owner/repo scope filter")
     p_next.add_argument("--work-dir", default=os.getcwd(), help="Workspace root")
     p_next.add_argument(
         "--skip-hygiene", action="store_true", help="Skip epic hygiene when drained"

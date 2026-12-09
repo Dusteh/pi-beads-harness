@@ -1,6 +1,6 @@
 ---
 description: "Continuously run deterministic sequential build -> review cycles via bead-orch until no workable beads remain (with safety circuit-breakers)"
-argument-hint: "[max-cycles=10]"
+argument-hint: "[max-cycles=10] [--epic <epic-id>] [--repo <owner/repo>]"
 ---
 Run sequential build → review cycles continuously using the deterministic **`bead-orch`** control-plane CLI until the queue drains or a safety circuit-breaker trips.
 
@@ -9,12 +9,12 @@ Run sequential build → review cycles continuously using the deterministic **`b
 - **Never** `read` project source/test files, **never** run raw `git add`/`git commit` in project repos, and **never** manually replicate a failing harness CLI (`bead-orch`, `bead-hitl`, `bead-build`, `bead-review`) by hand—if a harness tool fails, **STOP immediately** and report the exact error.
 - **Never pass a `session` parameter** when calling `builder`, `reviewer`, or `hygiene` (omitting `session` guarantees a fresh ephemeral context every call).
 
-Max cycles for this run: `${1:-10}`
+Arguments: `$@` (optional numeric `max-cycles`, default `10`; optional `--epic <epic-id>` and/or `--repo <owner/repo>` scope flags).
 
-Repeat for `cycle = 1 .. ${1:-10}`:
+Repeat for `cycle = 1 .. <max-cycles>` (default `10`):
 
 1. **Deterministic pre-flight & next action (SINGLE bash call):**
-   - Run `bead-orch next`.
+   - Run `bead-orch next`, forwarding `--epic <epic-id>` and/or `--repo <owner/repo>` whenever provided in `/run-loop` arguments (e.g. `bead-orch next --epic <epic-id> --repo <owner/repo>`).
    - Inspect the returned JSON `action`:
      - **`stop`**: **STOP immediately** and go to **Step 4 (Final Report)** with `reason` (`orphaned_in_progress`, `dirty_worktree`, `queue_drained`, or `error`) and any `orphans` / `dirty_files` details. Do not auto-mutate orphaned `in-progress` beads or dirty worktrees without asking the user.
      - **`build`**: Go to **Step 2 (Build → Review)** with `bead_id` and `prompt`.
