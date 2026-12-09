@@ -34,20 +34,26 @@ def comment_parent(item):
     return ""
 
 
+def _is_active_blocker_dep(dep):
+    dep_type = (dep.get("dependency_type") or "").lower()
+    if dep_type and dep_type != "blocks":
+        return False
+    if (dep.get("issue_type") or "").lower() == "epic":
+        return False
+    if (dep.get("status") or "").lower() == "closed":
+        return False
+    return bool(dep.get("id")) and "decomposed-parent" not in (
+        dep.get("labels") or []
+    )
+
+
 def blocker_parent(item):
     if (item.get("issue_type") or "").lower() != "bug":
         return ""
     if "harness" in (item.get("labels") or []):
         return ""
     for dep in load_arr(os.environ.get("DEPS_UP_JSON", "")):
-        dep_type = (dep.get("dependency_type") or "").lower()
-        if dep_type and dep_type != "blocks":
-            continue
-        if (dep.get("issue_type") or "").lower() == "epic":
-            continue
-        open_ = (dep.get("status") or "").lower() != "closed"
-        if open_ and dep.get("id") and "decomposed-parent" not in (
-                dep.get("labels") or []):
+        if _is_active_blocker_dep(dep):
             return "bead/" + str(dep["id"])
     return ""
 
