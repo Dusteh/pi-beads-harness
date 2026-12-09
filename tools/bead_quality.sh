@@ -184,7 +184,12 @@ fi
 # 4. Language-specific static checks (ruff for Python, shellcheck for Shell)
 if [[ ${#py_files[@]} -gt 0 ]]; then
   echo ""
-  echo "--- 4a. Ruff Python Lint & Complexity (max-complexity=${MAX_CCN}) ---"
+  echo "--- 4a. Ruff Python Lint & Complexity ---"
+  py_rel_files=()
+  for f in "${py_files[@]}"; do
+    py_rel_files+=("${f#"${repo_dir}"/}")
+  done
+  echo "  cmd: ruff check --select E,F,W,C901 --config \"lint.mccabe.max-complexity=${MAX_CCN}\" ${py_rel_files[*]}"
   if command -v ruff >/dev/null 2>&1; then
     if ruff check --select E,F,W,C901 --config "lint.mccabe.max-complexity=${MAX_CCN}" "${py_files[@]}"; then
       echo "  PASS"
