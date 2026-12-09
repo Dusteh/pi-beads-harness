@@ -37,6 +37,8 @@ def comment_parent(item):
 def blocker_parent(item):
     if (item.get("issue_type") or "").lower() != "bug":
         return ""
+    if "harness" in (item.get("labels") or []):
+        return ""
     for dep in load_arr(os.environ.get("DEPS_UP_JSON", "")):
         dep_type = (dep.get("dependency_type") or "").lower()
         if dep_type and dep_type != "blocks":
