@@ -347,5 +347,56 @@ class ScopedCmdNextTest(unittest.TestCase):
         self.assertEqual(out_repo["reason"], "queue_drained")
 
 
+def _validate_run_loop_prompt(text: str) -> list[str]:
+    """Return contract violation messages for pi-agent/prompts/run-loop.md."""
+    errors: list[str] = []
+    lines = text.splitlines()
+    hint_line = next((ln for ln in lines if ln.startswith("argument-hint:")), "")
+    if "max-cycles=10" not in hint_line:
+        errors.append("argument-hint missing backwards-compatible max-cycles=10 default")
+    if "[--epic <epic-id>]" not in hint_line:
+        errors.append("argument-hint missing optional [--epic <epic-id>]")
+    if "[--repo <owner/repo>]" not in hint_line:
+        errors.append("argument-hint missing optional [--repo <owner/repo>]")
+
+    step1_idx = text.find("1. **Deterministic pre-flight")
+    step2_idx = text.find("2. **Build phase")
+    step1_block = text[step1_idx:step2_idx] if step1_idx != -1 and step2_idx != -1 else ""
+    if "bead-orch next" not in step1_block:
+        errors.append("Step 1 missing bead-orch next invocation")
+    if "--epic" not in step1_block or "--repo" not in step1_block:
+        errors.append("Step 1 missing --epic / --repo forwarding to bead-orch next")
+    return errors
+
+
+class RunLoopPromptContractTest(unittest.TestCase):
+    def test_run_loop_prompt_documents_and_forwards_scope_flags(self) -> None:
+        prompt_path = ROOT / "pi-agent" / "prompts" / "run-loop.md"
+        text = prompt_path.read_text(encoding="utf-8")
+        self.assertEqual(_validate_run_loop_prompt(text), [])
+        self.assertIn("**Hard orchestrator rules (non-negotiable):**", text)
+        self.assertIn("**Circuit-breaker:**", text)
+
+    def test_prompt_contract_detects_missing_scope_flags_or_default(self) -> None:
+        missing_flags = (
+            '---\nargument-hint: "[max-cycles=10]"\n---\n'
+            "1. **Deterministic pre-flight & next action:**\n"
+            "   - Run `bead-orch next`.\n"
+            "2. **Build phase:**\n"
+        )
+        errors = _validate_run_loop_prompt(missing_flags)
+        self.assertTrue(any("--epic" in err for err in errors))
+        self.assertTrue(any("--repo" in err for err in errors))
+
+        missing_default = (
+            '---\nargument-hint: "[--epic <epic-id>] [--repo <owner/repo>]"\n---\n'
+            "1. **Deterministic pre-flight & next action:**\n"
+            "   - Run `bead-orch next --epic <id> --repo <owner/repo>`.\n"
+            "2. **Build phase:**\n"
+        )
+        errors_default = _validate_run_loop_prompt(missing_default)
+        self.assertTrue(any("max-cycles=10" in err for err in errors_default))
+
+
 if __name__ == "__main__":
     unittest.main()
