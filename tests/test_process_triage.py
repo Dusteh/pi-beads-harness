@@ -290,6 +290,52 @@ class ClassifyProcessBlockerTest(unittest.TestCase):
             )
         )
 
+    def test_harness_p0_ticket_emits_base_branch_right_after_repo(self) -> None:
+        harness_defect = process_triage.classify_process_blocker(
+            bead_id="sf-42",
+            repo="admin_llm/style_framework",
+            status="protocol_violation",
+            reason="Builder did not swap in-progress -> needs-review.",
+            harness_repo="llm_org/pi-beads-harness",
+        )
+        harness_cli_defect = process_triage.classify_process_blocker(
+            bead_id="gm-5",
+            repo="llm_org/pi-beads-harness",
+            status="blocked",
+            reason="BLOCKED: bead-build start failed: exit 1 at 'return 1'",
+            harness_repo="llm_org/pi-beads-harness",
+        )
+        for spec in (harness_defect, harness_cli_defect):
+            self.assertIsNotNone(spec)
+            assert spec is not None
+            self.assertIn("harness", spec.labels)
+            self.assertTrue(
+                spec.description.startswith(
+                    f"Repo: {spec.target_repo}\nBase branch: base\n"
+                    f"Dedup-Signature: {spec.signature}\n"
+                ),
+                msg=f"Unexpected description:\n{spec.description}",
+            )
+
+    def test_non_harness_p0_ticket_omits_base_branch(self) -> None:
+        spec = process_triage.classify_process_blocker(
+            bead_id="sf-11",
+            repo="admin_llm/style_framework",
+            status="blocked",
+            reason="BLOCKED: invalid Verify: flag --max-complexity rejected by ruff",
+            harness_repo="llm_org/pi-beads-harness",
+        )
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertNotIn("harness", spec.labels)
+        self.assertNotIn("Base branch:", spec.description)
+        self.assertTrue(
+            spec.description.startswith(
+                f"Repo: {spec.target_repo}\nDedup-Signature: {spec.signature}\n"
+            ),
+            msg=f"Unexpected description:\n{spec.description}",
+        )
+
     def test_non_process_blocker_returns_none(self) -> None:
         self.assertIsNone(
             process_triage.classify_process_blocker(

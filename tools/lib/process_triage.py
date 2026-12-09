@@ -223,7 +223,12 @@ def classify_process_blocker(
     labels = HARNESS_LABELS if is_harness_defect else ()
     signature = normalize_dedup_signature(category, detail_hint, target_repo)
     title = _build_title(title_prefix, detail_hint)
-    base_branch = detail_hint if category == "epic_merge_conflict" else None
+    if category == "epic_merge_conflict":
+        base_branch = detail_hint
+    elif "harness" in labels:
+        base_branch = "base"
+    else:
+        base_branch = None
     description = _build_description(
         bead_id,
         target_repo,
