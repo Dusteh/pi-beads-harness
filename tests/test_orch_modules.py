@@ -115,23 +115,53 @@ class TestOrchBd(unittest.TestCase):
             {"ran": False, "reason": "disabled"},
         )
         with mock.patch("orch_bd.shutil.which", return_value="/usr/bin/forgejo-sync"):
-            self.assertEqual(
-                orch_bd.scoped_forgejo_push("invalid_slug", False),
-                {"ran": False, "reason": "no_owner_repo_slug"},
-            )
             seen: list[list[str]] = []
 
             def fake_run(
                 cmd: list[str], cwd: str | None = None
             ) -> tuple[int, str, str]:
                 seen.append(cmd)
-                return 0, "pushed ok", ""
+                return 0, "synced ok", ""
 
             res = orch_bd.scoped_forgejo_push("org/repo.git", False, run_cmd=fake_run)
             self.assertTrue(res["ran"])
             self.assertTrue(res["ok"])
             self.assertEqual(res["repo"], "org/repo")
-            self.assertEqual(seen, [["forgejo-sync", "push", "--repo", "org/repo"]])
+            self.assertNotIn("reason", res)
+
+            res_unscoped = orch_bd.scoped_forgejo_push("", False, run_cmd=fake_run)
+            self.assertTrue(res_unscoped["ran"])
+            self.assertTrue(res_unscoped["ok"])
+            self.assertEqual(res_unscoped["repo"], "")
+
+            res_invalid = orch_bd.scoped_forgejo_push(
+                "invalid_slug", False, run_cmd=fake_run
+            )
+            self.assertTrue(res_invalid["ran"])
+            self.assertTrue(res_invalid["ok"])
+            self.assertEqual(res_invalid["repo"], "")
+
+            self.assertEqual(
+                seen,
+                [
+                    ["forgejo-sync", "sync", "--repo", "org/repo"],
+                    ["forgejo-sync", "sync"],
+                    ["forgejo-sync", "sync"],
+                ],
+            )
+
+            def fake_fail(
+                cmd: list[str], cwd: str | None = None
+            ) -> tuple[int, str, str]:
+                return 1, "", "ERROR: Forgejo unreachable"
+
+            res_fail = orch_bd.scoped_forgejo_push(
+                "org/repo", False, run_cmd=fake_fail
+            )
+            self.assertTrue(res_fail["ran"])
+            self.assertFalse(res_fail["ok"])
+            self.assertEqual(res_fail["reason"], "forgejo_unreachable")
+            self.assertIn("unreachable", res_fail["output"].lower())
 
 
 class TestOrchDispatch(unittest.TestCase):

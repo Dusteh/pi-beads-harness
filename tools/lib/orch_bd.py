@@ -156,13 +156,22 @@ def scoped_forgejo_push(
         return {"ran": False, "reason": "disabled"}
     if not shutil.which("forgejo-sync"):
         return {"ran": False, "reason": "not_installed"}
-    if not repo_slug or "/" not in repo_slug:
-        return {"ran": False, "reason": "no_owner_repo_slug"}
-    slug = repo_slug.removesuffix(".git")
-    rc, out, err = run_cmd(["forgejo-sync", "push", "--repo", slug])
-    return {
+    cleaned = (repo_slug or "").strip().removesuffix(".git")
+    scoped_slug = cleaned if (cleaned and "/" in cleaned) else ""
+    cmd = (
+        ["forgejo-sync", "sync", "--repo", scoped_slug]
+        if scoped_slug
+        else ["forgejo-sync", "sync"]
+    )
+    rc, out, err = run_cmd(cmd)
+    ok = rc == 0
+    output = (out.strip() or err.strip()) if ok else (err.strip() or out.strip())
+    result: dict[str, Any] = {
         "ran": True,
-        "repo": slug,
-        "ok": rc == 0,
-        "output": (out.strip() or err.strip())[:300],
+        "repo": scoped_slug,
+        "ok": ok,
+        "output": output[:300],
     }
+    if not ok:
+        result["reason"] = "forgejo_unreachable"
+    return result

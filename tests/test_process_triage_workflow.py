@@ -42,7 +42,7 @@ class TriageProcessBlockerTest(unittest.TestCase):
                 ("bd", "create"): (0, json.dumps({"id": "gm-p0.1"}), ""),
                 ("bd", "dep", "add"): (0, "", ""),
                 ("bd", "label", "remove"): (0, "", ""),
-                ("forgejo-sync", "push"): (0, "pushed 1 issue", ""),
+                ("forgejo-sync", "sync"): (0, "synced 1 issue", ""),
             }
         )
         with mock.patch.dict(
@@ -83,7 +83,7 @@ class TriageProcessBlockerTest(unittest.TestCase):
             ["bd", "label", "remove", "sf-100", "in-progress"], runner.calls
         )
         self.assertIn(
-            ["forgejo-sync", "push", "--repo", "llm_org/pi-beads-harness"],
+            ["forgejo-sync", "sync", "--repo", "llm_org/pi-beads-harness"],
             runner.calls,
         )
 
@@ -152,7 +152,7 @@ class TriageProcessBlockerTest(unittest.TestCase):
                 ("bd", "create"): (0, json.dumps({"id": "sf-p0.2"}), ""),
                 ("bd", "dep", "add"): (0, "", ""),
                 ("bd", "label", "remove"): (0, "", ""),
-                ("forgejo-sync", "push"): (0, "ok", ""),
+                ("forgejo-sync", "sync"): (0, "ok", ""),
             }
         )
         with mock.patch.dict(
@@ -169,7 +169,7 @@ class TriageProcessBlockerTest(unittest.TestCase):
 
         self.assertEqual(result["filed_ticket_repo"], "admin_llm/style_framework")
         self.assertIn(
-            ["forgejo-sync", "push", "--repo", "admin_llm/style_framework"],
+            ["forgejo-sync", "sync", "--repo", "admin_llm/style_framework"],
             runner.calls,
         )
         create_cmd = next(c for c in runner.calls if c[:2] == ["bd", "create"])
@@ -207,6 +207,43 @@ class TriageProcessBlockerTest(unittest.TestCase):
                 no_sync=True,
                 runner=runner,
             )
+
+    def test_sync_failure_reports_forgejo_unreachable(self) -> None:
+        runner = FakeRunner(
+            {
+                ("bd", "list"): (0, "[]", ""),
+                ("bd", "create"): (0, json.dumps({"id": "gm-p0.9"}), ""),
+                ("bd", "dep", "add"): (0, "", ""),
+                ("bd", "label", "remove"): (0, "", ""),
+                ("forgejo-sync", "sync"): (1, "", "ERROR: Forgejo unreachable"),
+            }
+        )
+        with mock.patch.dict(
+            os.environ, {"HARNESS_REPO": "llm_org/pi-beads-harness"}, clear=False
+        ), mock.patch("shutil.which", return_value="/usr/local/bin/forgejo-sync"):
+            result = process_triage.triage_process_blocker(
+                bead_id="sf-500",
+                repo="admin_llm/style_framework",
+                status="protocol_violation",
+                reason="Builder did not swap in-progress -> needs-review.",
+                no_sync=False,
+                runner=runner,
+            )
+
+        self.assertTrue(result["sync"]["ran"])
+        self.assertFalse(result["sync"]["ok"])
+        self.assertEqual(result["sync"]["reason"], "forgejo_unreachable")
+        self.assertIn("unreachable", result["sync"]["output"].lower())
+
+    def test_scoped_forgejo_push_unscoped_runs_sync_without_repo(self) -> None:
+        runner = FakeRunner({("forgejo-sync", "sync"): (0, "synced all", "")})
+        with mock.patch("shutil.which", return_value="/usr/local/bin/forgejo-sync"):
+            res = process_triage._scoped_forgejo_push("", False, runner)
+
+        self.assertTrue(res["ran"])
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["repo"], "")
+        self.assertEqual(runner.calls, [["forgejo-sync", "sync"]])
 
 
 if __name__ == "__main__":
