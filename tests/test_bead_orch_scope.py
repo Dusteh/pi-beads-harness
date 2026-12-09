@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools" / "lib"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-import orch_scope
-from test_bead_orchestrator import FakeBdState, run_next
+import orch_scope  # noqa: E402
+from test_bead_orchestrator import FakeBdState, run_next  # noqa: E402
 
 
 def _extract_repo(desc: str) -> str:
@@ -122,7 +122,9 @@ class FilterCandidatesTest(unittest.TestCase):
         out_empty = orch_scope.filter_candidates(
             self.issues, epic_id="  ", repo="", extract_repo_fn=_extract_repo
         )
-        self.assertEqual([it["id"] for it in out_none], [it["id"] for it in self.issues])
+        self.assertEqual(
+            [it["id"] for it in out_none], [it["id"] for it in self.issues]
+        )
         self.assertEqual(
             [it["id"] for it in out_empty], [it["id"] for it in self.issues]
         )
@@ -246,10 +248,30 @@ def _bd_item(
 class ScopedCmdNextTest(unittest.TestCase):
     def test_scoped_next_selects_in_scope_and_skips_higher_priority_other(self) -> None:
         fake = FakeBdState([
-            _bd_item("gm-other.b.1", repo="llm_org/other-repo", issue_type="bug", priority=0),
-            _bd_item("gm-s5a.i.1", repo="llm_org/other-repo", parent="gm-s5a", priority=1),
-            _bd_item("gm-s5a.i.2", repo="llm_org/pi-beads-harness", parent="gm-s5a", priority=2),
-            _bd_item("gm-s5a.c.1", repo="llm_org/pi-beads-harness", issue_type="chore", priority=3),
+            _bd_item(
+                "gm-other.b.1",
+                repo="llm_org/other-repo",
+                issue_type="bug",
+                priority=0,
+            ),
+            _bd_item(
+                "gm-s5a.i.1",
+                repo="llm_org/other-repo",
+                parent="gm-s5a",
+                priority=1,
+            ),
+            _bd_item(
+                "gm-s5a.i.2",
+                repo="llm_org/pi-beads-harness",
+                parent="gm-s5a",
+                priority=2,
+            ),
+            _bd_item(
+                "gm-s5a.c.1",
+                repo="llm_org/pi-beads-harness",
+                issue_type="chore",
+                priority=3,
+            ),
         ])
         out_epic = run_next(fake, ["--epic", "gm-s5a"])
         self.assertEqual(out_epic["action"], "build")
@@ -259,7 +281,9 @@ class ScopedCmdNextTest(unittest.TestCase):
         self.assertEqual(out_repo["action"], "build")
         self.assertEqual(out_repo["bead_id"], "gm-s5a.i.2")
 
-        out_both = run_next(fake, ["--epic", "gm-s5a", "--repo", "llm_org/pi-beads-harness"])
+        out_both = run_next(
+            fake, ["--epic", "gm-s5a", "--repo", "llm_org/pi-beads-harness"]
+        )
         self.assertEqual(out_both["action"], "build")
         self.assertEqual(out_both["bead_id"], "gm-s5a.i.2")
 
@@ -278,14 +302,25 @@ class ScopedCmdNextTest(unittest.TestCase):
                 priority=2,
                 labels=["needs-review"],
             ),
-            _bd_item("gm-other.c.1", repo="llm_org/other-repo", issue_type="chore", priority=0),
-            _bd_item("gm-s5a.c.2", repo="llm_org/pi-beads-harness", issue_type="chore", priority=3),
+            _bd_item(
+                "gm-other.c.1",
+                repo="llm_org/other-repo",
+                issue_type="chore",
+                priority=0,
+            ),
+            _bd_item(
+                "gm-s5a.c.2",
+                repo="llm_org/pi-beads-harness",
+                issue_type="chore",
+                priority=3,
+            ),
         ])
         out_rev = run_next(fake, ["--epic", "gm-s5a"])
         self.assertEqual(out_rev["action"], "review")
         self.assertEqual(out_rev["bead_id"], "gm-s5a.i.3")
 
-        # Close in-scope review; should fall through to in-scope chore, ignoring other-repo chore
+        # Close in-scope review; fall through to in-scope chore,
+        # ignoring other-repo chore
         fake.issues["gm-s5a.i.3"]["status"] = "closed"
         out_chore = run_next(fake, ["--repo", "llm_org/pi-beads-harness"])
         self.assertEqual(out_chore["action"], "build")
@@ -314,9 +349,19 @@ class ScopedCmdNextTest(unittest.TestCase):
 
     def test_scoped_hygiene_dispatch_and_non_matching_drains(self) -> None:
         fake = FakeBdState([
-            _bd_item("gm-other", repo="llm_org/other-repo", issue_type="epic", priority=1),
+            _bd_item(
+                "gm-other",
+                repo="llm_org/other-repo",
+                issue_type="epic",
+                priority=1,
+            ),
             _bd_item("gm-other.i.1", repo="llm_org/other-repo", status="closed"),
-            _bd_item("gm-s5a", repo="llm_org/pi-beads-harness", issue_type="epic", priority=2),
+            _bd_item(
+                "gm-s5a",
+                repo="llm_org/pi-beads-harness",
+                issue_type="epic",
+                priority=2,
+            ),
             _bd_item("gm-s5a.i.1", repo="llm_org/pi-beads-harness", status="closed"),
         ])
         out_epic = run_next(fake, ["--epic", "gm-s5a"])
@@ -333,8 +378,17 @@ class ScopedCmdNextTest(unittest.TestCase):
 
     def test_scoped_queue_drained_when_only_out_of_scope_beads_exist(self) -> None:
         fake = FakeBdState([
-            _bd_item("gm-other.b.1", repo="llm_org/other-repo", issue_type="bug", priority=0),
-            _bd_item("gm-other.i.1", repo="llm_org/other-repo", labels=["needs-review"]),
+            _bd_item(
+                "gm-other.b.1",
+                repo="llm_org/other-repo",
+                issue_type="bug",
+                priority=0,
+            ),
+            _bd_item(
+                "gm-other.i.1",
+                repo="llm_org/other-repo",
+                labels=["needs-review"],
+            ),
             _bd_item("gm-other.i.2", repo="llm_org/other-repo", issue_type="task"),
             _bd_item("gm-other.c.1", repo="llm_org/other-repo", issue_type="chore"),
         ])
@@ -353,7 +407,9 @@ def _validate_run_loop_prompt(text: str) -> list[str]:
     lines = text.splitlines()
     hint_line = next((ln for ln in lines if ln.startswith("argument-hint:")), "")
     if "max-cycles=10" not in hint_line:
-        errors.append("argument-hint missing backwards-compatible max-cycles=10 default")
+        errors.append(
+            "argument-hint missing backwards-compatible max-cycles=10 default"
+        )
     if "[--epic <epic-id>]" not in hint_line:
         errors.append("argument-hint missing optional [--epic <epic-id>]")
     if "[--repo <owner/repo>]" not in hint_line:
@@ -361,7 +417,9 @@ def _validate_run_loop_prompt(text: str) -> list[str]:
 
     step1_idx = text.find("1. **Deterministic pre-flight")
     step2_idx = text.find("2. **Build phase")
-    step1_block = text[step1_idx:step2_idx] if step1_idx != -1 and step2_idx != -1 else ""
+    step1_block = (
+        text[step1_idx:step2_idx] if step1_idx != -1 and step2_idx != -1 else ""
+    )
     if "bead-orch next" not in step1_block:
         errors.append("Step 1 missing bead-orch next invocation")
     if "--epic" not in step1_block or "--repo" not in step1_block:
