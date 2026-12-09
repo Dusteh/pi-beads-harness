@@ -159,10 +159,14 @@ def _build_description(
     category: str,
     reason: str,
     signature: str,
+    *,
+    include_base_branch: bool = False,
 ) -> str:
     clean_reason = " ".join((reason or "").split())[:300]
+    base_branch_line = "Base branch: base\n" if include_base_branch else ""
     return (
         f"Repo: {target_repo}\n"
+        f"{base_branch_line}"
         f"{DEDUP_PREFIX} {signature}\n\n"
         f"Goal:\n"
         f"Resolve P0 process blocker ({category}) that blocked bead {bead_id}: "
@@ -200,7 +204,14 @@ def classify_process_blocker(
     labels = HARNESS_LABELS if target_repo == resolved_harness else ()
     signature = normalize_dedup_signature(category, detail_hint, target_repo)
     title = _build_title(title_prefix, detail_hint)
-    description = _build_description(bead_id, target_repo, category, reason, signature)
+    description = _build_description(
+        bead_id,
+        target_repo,
+        category,
+        reason,
+        signature,
+        include_base_branch="harness" in labels,
+    )
     return ProcessTicketSpec(
         category=category,
         issue_type=issue_type,
