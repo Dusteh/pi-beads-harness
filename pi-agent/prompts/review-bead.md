@@ -33,6 +33,7 @@ Act as an independent, stack-agnostic reviewer (merge gate) for **one** bead. **
    - **PASS, BUT REQUIRES MANUAL TEST (ONLY when `Manual test (HITL)` is NOT `none`):**
      - **Never escalate to HITL if the bead declares `Manual test (HITL): none`**—use `bead-review pass` or `fail` instead.
      - **HITL steps must NEVER ask the tester to modify source code OR manually create test files/spreadsheets/sample data.** If a component isn't wired into the running app yet, `pass` on automated checks and defer visual verification to the designated HITL bead; if a required test fixture or testing utility is missing, **FAIL** and file a P0 bug bead to generate/commit it.
+     - **In-game HITL explicit invocation:** **FAIL** any HITL bead whose in-game validation test runs automatically on world entry or in the default execution space instead of via an explicit function call.
      - Attach any required test fixture(s) directly to the Forgejo issue via repeatable `--attach <path>`:
      - `bead-review hitl <id> <repo> <parent-branch> "<concise checks/files verified>" --steps "<exact human-readable numbered steps: what command/app/utility to launch, exact actions using the attached fixture(s), and what expected result counts as PASS vs FAIL>" [--attach <fixture-path> ...]`
      - Stop and ask the user to run the manual test and confirm pass/fail.
