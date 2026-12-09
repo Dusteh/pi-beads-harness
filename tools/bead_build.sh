@@ -65,6 +65,16 @@ sync_epic_branch() {
   fi
 }
 
+resolve_blocked_epic() {
+  local blocked_id="$1"
+  local meta_json
+  meta_json="$(PARSE_BEAD_META_JSON=1 parse_bead_meta "$blocked_id" 2>/dev/null || true)"
+  if [[ -z "$meta_json" ]]; then
+    return 0
+  fi
+  python3 -c 'import json, sys; print((json.loads(sys.stdin.read()).get("parent_epic") or "").strip())' <<< "$meta_json" 2>/dev/null || true
+}
+
 has_mise_config() {
   local d="$1" f
   for f in mise.toml .mise.toml .tool-versions; do
@@ -137,6 +147,17 @@ case "$action" in
     repo_dir="$(ensure_repo "$ws_dir" "$repo_spec")"
     if [[ -z "$parent" ]]; then
       parent="$(detect_root_branch "$repo_dir")"
+    fi
+    if [[ "$parent" == bead/* ]] \
+      && ! git -C "$repo_dir" rev-parse --verify "$parent" >/dev/null 2>&1 \
+      && ! git -C "$repo_dir" rev-parse --verify "origin/$parent" >/dev/null 2>&1; then
+      blocked_id="${parent#bead/}"
+      blocked_epic="$(resolve_blocked_epic "$blocked_id")"
+      if [[ -n "$blocked_epic" ]]; then
+        parent="epic/${blocked_epic}"
+      else
+        parent="$(detect_root_branch "$repo_dir")"
+      fi
     fi
     if [[ "$parent" == epic/* ]]; then
       sync_epic_branch "$repo_dir" "$parent"
