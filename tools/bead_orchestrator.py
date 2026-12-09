@@ -3,10 +3,10 @@
 
 Replaces ad-hoc LLM bash polling with a single state-machine CLI:
   bead-orch next [--bead <id>] [--epic <id>] [--repo <owner/repo>]
-                 [--work-dir <dir>] [--skip-hygiene]
+                 [--work-dir <dir>] [--skip-hygiene] [--no-sync]
   bead-orch post-build <id> [--no-sync]
   bead-orch post-review <id> [--no-sync]
-  bead-orch report
+  bead-orch report [--repo <owner/repo>] [--no-sync]
 """
 
 from __future__ import annotations
@@ -115,6 +115,35 @@ def scoped_forgejo_push(repo_slug: str, no_sync: bool) -> dict[str, Any]:
     return orch_bd.scoped_forgejo_push(repo_slug, no_sync, run_cmd=run_cmd)
 
 
+def _sync_failed(sync: dict[str, Any]) -> bool:
+    return bool(sync.get("ran")) and not bool(sync.get("ok"))
+
+
+def _forgejo_unreachable_payload(
+    sync: dict[str, Any],
+    *,
+    bead_id: str | None = None,
+    repo: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    error = str(sync.get("output") or "Forgejo sync failed")
+    payload: dict[str, Any] = {
+        "action": "stop",
+        "status": "error",
+        "next_action": "stop",
+        "reason": "forgejo_unreachable",
+        "error": error,
+        "sync": sync,
+    }
+    if bead_id is not None:
+        payload["bead_id"] = bead_id
+    if repo is not None:
+        payload["repo"] = repo
+    if extra:
+        payload.update(extra)
+    return payload
+
+
 def find_hygiene_ready_epic(
     epic_id: str | None = None, repo: str | None = None
 ) -> dict[str, Any] | None:
@@ -153,6 +182,10 @@ def _drained_action(
 def cmd_next(args: argparse.Namespace) -> dict[str, Any]:
     epic_id = getattr(args, "epic", None)
     repo_scope = getattr(args, "repo", None)
+    no_sync = bool(getattr(args, "no_sync", False))
+    sync = scoped_forgejo_push(repo_scope or "", no_sync)
+    if _sync_failed(sync):
+        return _forgejo_unreachable_payload(sync, repo=repo_scope or "")
     in_progress = orch_scope.filter_candidates(
         _open_labeled("in-progress"), epic_id, repo_scope, extract_repo
     )
@@ -206,18 +239,22 @@ TRIAGE_KEYS = (
 
 def _triage_fields(
     bead_id: str, repo: str, status: str, reason: str, no_sync: bool
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], dict[str, Any]]:
     try:
         res = triage_process_blocker(
             bead_id, repo, status, reason, no_sync=no_sync, runner=run_cmd
         )
-        return {k: res[k] for k in TRIAGE_KEYS}
+        sync = res.get("sync") if isinstance(res.get("sync"), dict) else {"ran": False}
+        return {k: res[k] for k in TRIAGE_KEYS}, sync
     except RuntimeError as exc:
-        return {
-            **dict.fromkeys(TRIAGE_KEYS[:3], None),
-            "auto_blocked_bead": False, "in_progress_cleared": False,
-            "triage_error": str(exc),
-        }
+        return (
+            {
+                **dict.fromkeys(TRIAGE_KEYS[:3], None),
+                "auto_blocked_bead": False, "in_progress_cleared": False,
+                "triage_error": str(exc),
+            },
+            {"ran": False},
+        )
 
 
 def cmd_post_build(args: argparse.Namespace) -> dict[str, Any]:
@@ -225,10 +262,13 @@ def cmd_post_build(args: argparse.Namespace) -> dict[str, Any]:
     labels = set(issue.get("labels") or [])
     repo = extract_repo(str(issue.get("description") or ""))
     if "needs-review" in labels and "in-progress" not in labels:
+        sync = scoped_forgejo_push(repo, args.no_sync)
+        if _sync_failed(sync):
+            return _forgejo_unreachable_payload(sync, bead_id=args.bead_id, repo=repo)
         return {
             "status": "ready_for_review", "next_action": "review",
             "bead_id": args.bead_id, "repo": repo,
-            "sync": scoped_forgejo_push(repo, args.no_sync),
+            "sync": sync,
         }
     texts = (comment_text(c).strip() for c in reversed(get_comments(args.bead_id)))
     latest_blocked = next((t for t in texts if BLOCKED_COMMENT_RE.match(t)), "")
@@ -237,10 +277,17 @@ def cmd_post_build(args: argparse.Namespace) -> dict[str, Any]:
         "Builder did not swap in-progress -> needs-review "
         "(and filed no BLOCKED comment)."
     )
-    triage = _triage_fields(args.bead_id, repo, status, reason, args.no_sync)
+    triage, triage_sync = _triage_fields(args.bead_id, repo, status, reason, args.no_sync)
     out_labels = sorted(
         labels - {"in-progress"} if triage["in_progress_cleared"] else labels
     )
+    if _sync_failed(triage_sync):
+        return _forgejo_unreachable_payload(
+            triage_sync,
+            bead_id=args.bead_id,
+            repo=repo,
+            extra={"labels": out_labels, **triage},
+        )
     payload: dict[str, Any] = {
         "status": status, "next_action": "stop",
         "bead_id": args.bead_id, "repo": repo, "labels": out_labels, **triage,
@@ -276,6 +323,17 @@ def cmd_post_review(args: argparse.Namespace) -> dict[str, Any]:
         sync: dict[str, Any] = {"ran": False}
     else:
         sync = scoped_forgejo_push(repo, args.no_sync)
+    if _sync_failed(sync):
+        return _forgejo_unreachable_payload(
+            sync,
+            bead_id=args.bead_id,
+            repo=repo,
+            extra={
+                "outcome": outcome,
+                "labels": sorted(labels),
+                "blocking_bugs": blockers,
+            },
+        )
     result: dict[str, Any] = {
         "outcome": outcome, "next_action": next_action,
         "bead_id": args.bead_id, "repo": repo, "status": status,
@@ -288,7 +346,12 @@ def cmd_post_review(args: argparse.Namespace) -> dict[str, Any]:
     return result
 
 
-def cmd_report(_args: argparse.Namespace) -> dict[str, Any]:
+def cmd_report(args: argparse.Namespace) -> dict[str, Any]:
+    repo_scope = getattr(args, "repo", None) or ""
+    no_sync = bool(getattr(args, "no_sync", False))
+    sync = scoped_forgejo_push(repo_scope, no_sync)
+    if _sync_failed(sync):
+        return _forgejo_unreachable_payload(sync, repo=repo_scope)
     open_issues = bd_json(["list", "--status", "open"])
     needs_hitl = []
     upcoming_hitl = []
@@ -308,7 +371,7 @@ def cmd_report(_args: argparse.Namespace) -> dict[str, Any]:
 
     return {
         "needs_hitl": needs_hitl, "upcoming_hitl": upcoming_hitl,
-        "open_count": len(open_issues),
+        "open_count": len(open_issues), "sync": sync,
     }
 
 
@@ -324,6 +387,9 @@ def main(argv: list[str] | None = None) -> int:
     p_next.add_argument(
         "--skip-hygiene", action="store_true", help="Skip epic hygiene when drained"
     )
+    p_next.add_argument(
+        "--no-sync", action="store_true", help="Skip bidirectional Forgejo sync"
+    )
     for name, msg in (
         ("post-build", "Validate builder handoff and sync bead repo"),
         ("post-review", "Validate reviewer outcome and sync bead repo"),
@@ -331,7 +397,11 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name, help=msg)
         p.add_argument("bead_id")
         p.add_argument("--no-sync", action="store_true")
-    sub.add_parser("report", help="Emit deterministic final-report summary JSON")
+    p_report = sub.add_parser("report", help="Emit deterministic final-report summary JSON")
+    p_report.add_argument("--repo", default=None, help="Optional owner/repo scope filter")
+    p_report.add_argument(
+        "--no-sync", action="store_true", help="Skip bidirectional Forgejo sync"
+    )
 
     args = parser.parse_args(argv)
     handlers = {
