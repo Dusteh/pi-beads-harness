@@ -6,6 +6,7 @@ import copy
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools" / "lib"))
@@ -454,6 +455,26 @@ class RunLoopPromptContractTest(unittest.TestCase):
         )
         errors_default = _validate_run_loop_prompt(missing_default)
         self.assertTrue(any("max-cycles=10" in err for err in errors_default))
+
+    def test_next_repo_scope_forwards_to_sync_and_honors_no_sync(self) -> None:
+        issue = {
+            "id": "gm-1.i.1", "title": "Scoped task", "status": "open",
+            "issue_type": "task", "labels": [], "priority": 2,
+            "description": "Repo: org/target",
+        }
+        fake = FakeBdState([issue])
+        with mock.patch("shutil.which", return_value="/usr/local/bin/forgejo-sync"):
+            res = run_next(fake, ["--repo", "org/target"])
+        self.assertEqual(res["action"], "build")
+        self.assertEqual(
+            fake.calls[0], ["forgejo-sync", "sync", "--repo", "org/target"]
+        )
+
+        fake_no = FakeBdState([issue])
+        with mock.patch("shutil.which", return_value="/usr/local/bin/forgejo-sync"):
+            res_no = run_next(fake_no, ["--repo", "org/target", "--no-sync"])
+        self.assertEqual(res_no["action"], "build")
+        self.assertFalse(any(c[0] == "forgejo-sync" for c in fake_no.calls))
 
 
 if __name__ == "__main__":

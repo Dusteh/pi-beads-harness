@@ -27,5 +27,5 @@ Target bead to decompose: `${1:-}`
    - **Do NOT close `<id>`.** Swap `<id>` to `needs-review` + `decomposed-parent` so once all children close and merge into `epic/<epic-id>`, `<id>` automatically unblocks and surfaces for `reviewer` to validate the original `Goal` + `Verify`:
      `bd label remove <id> needs-decompose && bd label add <id> needs-review && bd label add <id> decomposed-parent && bd comment <id> "Decomposed into <child-ids>; keeping open and blocked until all children close for final goal validation."`
 4. **Sync & stop:**
-   - Run `command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true`.
+   - Run `if command -v forgejo-sync >/dev/null 2>&1; then forgejo-sync sync; fi` (fail fast and alert the user if Forgejo is unreachable).
    - Print the new child bead IDs and titles, then stop.

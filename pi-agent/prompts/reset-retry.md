@@ -1,5 +1,5 @@
 ---
-description: "Reset a stuck in-progress bead (discard dirty tree, delete bead/<id>, clear in-progress) and immediately retry with a fresh ephemeral builder -> label-check -> reviewer -> forgejo-sync push cycle"
+description: "Reset a stuck in-progress bead (discard dirty tree, delete bead/<id>, clear in-progress) and immediately retry with a fresh ephemeral builder -> label-check -> reviewer -> forgejo-sync sync cycle"
 argument-hint: "[bead-id]"
 ---
 Reset a stuck `in-progress` bead and immediately retry it end-to-end. **Do not `read` project source or test files in this coordinator session**—leave code inspection to `builder` and `reviewer`. **Never pass a `session` parameter when calling `builder` or `reviewer`** (omitting `session` guarantees a strictly fresh, ephemeral context every call).
@@ -25,5 +25,5 @@ Reset a stuck `in-progress` bead and immediately retry it end-to-end. **Do not `
      - If none of those hold, **STOP immediately** and report `PROTOCOL VIOLATION: reviewer did not update bd state for <id>`.
 
 5. **Sync & report:**
-   - If `forgejo-sync` is installed, run `forgejo-sync push` so Forgejo reflects the final status, labels, and commit links.
+   - If `forgejo-sync` is installed, run `forgejo-sync sync` so Forgejo reflects the final status, labels, and commit links (fail fast and alert the user if Forgejo is unreachable).
    - Report the reset + retry outcome (`REVIEW PASSED & CLOSED`, `READY FOR MANUAL TEST (HITL)`, or `REVIEW FAILED + P0 defect IDs`) and stop.

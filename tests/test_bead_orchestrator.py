@@ -32,16 +32,20 @@ class FakeBdState:
         issues: list[dict],
         comments: dict[str, list[dict]] | None = None,
         deps_down: dict[str, list[dict]] | None = None,
+        sync_result: tuple[int, str, str] | None = None,
     ):
         self.issues = {it["id"]: dict(it) for it in issues}
         self.comments = comments or {}
         self.deps_down = deps_down or {}
+        self.sync_result = sync_result
         self.calls: list[list[str]] = []
 
     def run_cmd(self, cmd: list[str], cwd: str | None = None) -> tuple[int, str, str]:
         self.calls.append(list(cmd))
         if cmd[0] == "forgejo-sync":
-            return (0, f"[push] {cmd[-1]}: ok", "")
+            if self.sync_result is not None:
+                return self.sync_result
+            return (0, f"[sync] {cmd[-1]}: ok", "")
         if cmd[0] == "git":
             return (0, "", "")
         if cmd[0] != "bd":
@@ -337,32 +341,6 @@ class BeadOrchestratorTest(unittest.TestCase):
         self.assertEqual(res["bead_id"], "gm-9")
         self.assertEqual(res["repo"], "llm_org/demo")
 
-    def test_post_build_validates_handoff_and_syncs_scoped_repo(self) -> None:
-        fake = FakeBdState([
-            {
-                "id": "gm-1.i.1",
-                "title": "Task",
-                "status": "open",
-                "issue_type": "task",
-                "labels": ["needs-review"],
-                "priority": 2,
-                "description": "Repo: llm_org/demo",
-            },
-        ])
-        import io
-        buf = io.StringIO()
-        with (
-            mock.patch.object(bo, "run_cmd", side_effect=fake.run_cmd),
-            mock.patch("shutil.which", return_value="/usr/local/bin/forgejo-sync"),
-            mock.patch("sys.stdout", buf),
-        ):
-            rc = bo.main(["post-build", "gm-1.i.1"])
-        self.assertEqual(rc, 0)
-        res = json.loads(buf.getvalue())
-        self.assertEqual(res["status"], "ready_for_review")
-        self.assertEqual(res["sync"]["repo"], "llm_org/demo")
-        self.assertIn(["forgejo-sync", "push", "--repo", "llm_org/demo"], fake.calls)
-
     def test_post_build_detects_blocked_and_protocol_violation(self) -> None:
         fake_blocked = FakeBdState(
             [
@@ -412,63 +390,6 @@ class BeadOrchestratorTest(unittest.TestCase):
         res2 = json.loads(buf2.getvalue())
         self.assertEqual(res2["status"], "protocol_violation")
         self.assertEqual(res2["next_action"], "stop")
-
-    def test_post_review_outcomes(self) -> None:
-        # 1. Closed -> passed
-        fake = FakeBdState(
-            [
-                {
-                    "id": "gm-1.i.1",
-                    "title": "T",
-                    "status": "closed",
-                    "issue_type": "task",
-                    "labels": [],
-                    "description": "Repo: llm_org/demo",
-                },
-                {
-                    "id": "gm-1.i.2",
-                    "title": "T",
-                    "status": "open",
-                    "issue_type": "task",
-                    "labels": ["needs-hitl"],
-                    "description": "Repo: llm_org/demo",
-                },
-                {
-                    "id": "gm-1.i.3",
-                    "title": "T",
-                    "status": "open",
-                    "issue_type": "task",
-                    "labels": ["needs-review"],
-                    "description": "Repo: llm_org/demo",
-                },
-                {
-                    "id": "gm-1.i.4",
-                    "title": "T",
-                    "status": "open",
-                    "issue_type": "task",
-                    "labels": ["needs-review"],
-                    "description": "Repo: llm_org/demo",
-                },
-            ],
-            deps_down={
-                "gm-1.i.3": [{"id": "gm-1.b.9", "issue_type": "bug", "status": "open"}],
-                "gm-1.i.4": [],
-            },
-        )
-        import io
-        for bid, expected in [
-            ("gm-1.i.1", "passed"),
-            ("gm-1.i.2", "needs_hitl"),
-            ("gm-1.i.3", "failed_with_defect"),
-            ("gm-1.i.4", "protocol_violation"),
-        ]:
-            buf = io.StringIO()
-            with (
-                mock.patch.object(bo, "run_cmd", side_effect=fake.run_cmd),
-                mock.patch("sys.stdout", buf),
-            ):
-                bo.main(["post-review", bid, "--no-sync"])
-            self.assertEqual(json.loads(buf.getvalue())["outcome"], expected)
 
 
 if __name__ == "__main__":

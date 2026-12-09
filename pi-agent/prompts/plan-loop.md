@@ -7,7 +7,7 @@ Run the **planning loop**. **Do not edit any project code files and do not run `
 Input: ${@:-}
 
 0. **Check Forgejo / `needs-plan` intake (when input is empty or an `owner/repo` slug):**
-   - If input looks like `owner/repo` and `forgejo-sync` is installed, run `forgejo-sync pull --repo <owner/repo>` first to import any new Forgejo issues labeled `needs-plan`.
+   - If input looks like `owner/repo` and `forgejo-sync` is installed, run `forgejo-sync sync --repo <owner/repo>` first to import any new Forgejo issues labeled `needs-plan` (if Forgejo is unreachable, stop and alert the user).
    - Run `bd list --label needs-plan`. If an intake issue is waiting and no separate goal was given, run `bd show <intake-id>` and use it as the goal (remember its `<intake-id>` so you can close/supersede it once decomposed).
 1. **Clarify:** Ask at most 3 short, high-impact questions (scope, target repo(s), edge cases, or manual HITL criteria) and **wait for the user's reply** before continuing.
 2. **Recon:** Once clarified, clone the target repo into `./<name>` if not already present (`[ -d ./<name>/.git ] && git -C ./<name> fetch origin --prune || git clone "${GIT_REMOTE_BASE:-http://forgejo:3000}/<owner>/<name>.git" ./<name>`), then use the `explore` subagent (or targeted `find`/`grep` + small `read` slices—never dump large files) to confirm exact file paths, line/function hints, and the exact working `Verify` command.
@@ -17,5 +17,5 @@ Input: ${@:-}
    - Create the epic (`bd create --type epic ...`) and each child bead (`bd create --type task ...`, attaching with `bd update <child-id> --parent <epic-id>`, and adding `bd label add <child-id> hitl-required` for every `[HITL]` bead).
    - Wire blocking edges (`bd dep add <child> <blocker>`).
    - If decomposed from an intake bead `<intake-id>`, run `bd label remove <intake-id> needs-plan && bd comment <intake-id> "Decomposed into epic <epic>" && bd close <intake-id>`.
-   - If `forgejo-sync` is installed, run `forgejo-sync push` so the epic and all child beads appear in Forgejo's Issues tab.
+   - If `forgejo-sync` is installed, run `forgejo-sync sync` so the epic and all child beads appear in Forgejo's Issues tab (fail fast and alert the user if Forgejo is unreachable).
    - Print `bd graph <epic>` and `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl,needs-plan`, and stop—ready for `/run-cycle`.
