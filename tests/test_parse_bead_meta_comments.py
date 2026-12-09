@@ -2,12 +2,14 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 LIB = os.path.join(ROOT, "tools", "lib", "bead_common.sh")
 REVIEW = os.path.join(ROOT, "tools", "bead_review.sh")
+BEAD_META = os.path.join(ROOT, "tools", "lib", "bead_meta.py")
 
 SHOW = json.dumps([{"id": "x-1.2", "description": "Repo: o/r\nBase branch: epic/x-1",
                     "issue_type": "task"}])
@@ -44,6 +46,61 @@ class ParseMetaCommentsTest(unittest.TestCase):
             src = fh.read()
         self.assertIn("parse_bead_meta", src)
         self.assertNotIn("def load_arr", src)
+
+
+def run_meta_json(item, deps_up):
+    env = dict(
+        os.environ,
+        SHOW_JSON=json.dumps([item]),
+        DEPS_UP_JSON=json.dumps(deps_up),
+        PARSE_BEAD_META_JSON="1",
+        HAS_COMMENTS="0",
+    )
+    res = subprocess.run(
+        [sys.executable, BEAD_META],
+        capture_output=True, text=True, env=env, check=True,
+    )
+    return json.loads(res.stdout)
+
+
+class BlockerParentHarnessTest(unittest.TestCase):
+    DEPS = [{
+        "id": "proj-42",
+        "dependency_type": "blocks",
+        "issue_type": "task",
+        "status": "open",
+        "labels": [],
+    }]
+
+    def test_harness_labeled_bug_skips_blocker_parent(self):
+        item = {
+            "id": "h-1",
+            "issue_type": "bug",
+            "labels": ["harness"],
+            "description": "Repo: llm_org/pi-beads-harness",
+        }
+        meta = run_meta_json(item, self.DEPS)
+        self.assertEqual(meta["parent_branch"], "")
+
+    def test_non_harness_bug_resolves_blocker_parent(self):
+        item = {
+            "id": "p-1",
+            "issue_type": "bug",
+            "labels": ["urgent"],
+            "description": "Repo: o/r",
+        }
+        meta = run_meta_json(item, self.DEPS)
+        self.assertEqual(meta["parent_branch"], "bead/proj-42")
+
+    def test_bug_with_none_labels_resolves_blocker_parent(self):
+        item = {
+            "id": "p-2",
+            "issue_type": "bug",
+            "labels": None,
+            "description": "Repo: o/r",
+        }
+        meta = run_meta_json(item, self.DEPS)
+        self.assertEqual(meta["parent_branch"], "bead/proj-42")
 
 
 if __name__ == "__main__":
