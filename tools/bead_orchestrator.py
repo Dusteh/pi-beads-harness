@@ -20,6 +20,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from process_triage import triage_process_blocker  # noqa: E402
+
 REPO_RE = re.compile(r"^Repo:\s*([A-Za-z0-9_.:/@-]+)", re.MULTILINE)
 BASE_BRANCH_RE = re.compile(r"^Base branch:\s*([A-Za-z0-9_./-]+)", re.MULTILINE)
 MANUAL_TEST_RE = re.compile(
@@ -206,11 +209,30 @@ def make_dispatch_prompt(action: str, bead_id: str, repo: str, local_dir: str) -
     )
 
 
+P0_RANK = {"bug": 0, "chore": 1, "task": 2}
+
+
+def _pick_p0_fix() -> dict[str, Any] | None:
+    cmd = ["ready", "--exclude-type=epic", f"--exclude-label={EXCLUDE_CHORES}"]
+    p0 = [
+        it for it in bd_json(cmd)
+        if str(it.get("priority", "")) == "0"
+        and str(it.get("issue_type") or "").lower() in P0_RANK
+    ]
+    if not p0:
+        return None
+    return min(p0, key=lambda x: (P0_RANK[str(x["issue_type"]).lower()], x["id"]))
+
+
 def pick_next_bead(explicit_bead: str | None) -> tuple[str, str, dict[str, Any]] | None:
     if explicit_bead:
         issue = get_issue(explicit_bead)
         labels = set(issue.get("labels") or [])
         return ("review" if "needs-review" in labels else "build", "explicit", issue)
+
+    p0_fix = _pick_p0_fix()
+    if p0_fix:
+        return ("build", "p0_process_fix", p0_fix)
 
     bugs = sort_by_priority(
         bd_json(["ready", "--type", "bug", f"--exclude-label={EXCLUDE_UNBUILT}"])
@@ -317,38 +339,55 @@ def cmd_next(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+TRIAGE_KEYS = (
+    "filed_ticket_id", "filed_ticket_priority", "filed_ticket_repo",
+    "auto_blocked_bead", "in_progress_cleared",
+)
+
+
+def _triage_fields(
+    bead_id: str, repo: str, status: str, reason: str, no_sync: bool
+) -> dict[str, Any]:
+    try:
+        res = triage_process_blocker(
+            bead_id, repo, status, reason, no_sync=no_sync, runner=run_cmd
+        )
+        return {k: res[k] for k in TRIAGE_KEYS}
+    except RuntimeError as exc:
+        return {
+            **dict.fromkeys(TRIAGE_KEYS[:3], None),
+            "auto_blocked_bead": False, "in_progress_cleared": False,
+            "triage_error": str(exc),
+        }
+
+
 def cmd_post_build(args: argparse.Namespace) -> dict[str, Any]:
     issue = get_issue(args.bead_id)
     labels = set(issue.get("labels") or [])
-    desc = str(issue.get("description") or "")
-    repo = extract_repo(desc)
-    comments = get_comments(args.bead_id)
-
+    repo = extract_repo(str(issue.get("description") or ""))
     if "needs-review" in labels and "in-progress" not in labels:
         return {
             "status": "ready_for_review", "next_action": "review",
             "bead_id": args.bead_id, "repo": repo,
             "sync": scoped_forgejo_push(repo, args.no_sync),
         }
-
-    texts = (comment_text(c).strip() for c in reversed(comments))
+    texts = (comment_text(c).strip() for c in reversed(get_comments(args.bead_id)))
     latest_blocked = next((t for t in texts if BLOCKED_COMMENT_RE.match(t)), "")
-
-    if latest_blocked:
-        return {
-            "status": "blocked", "next_action": "stop",
-            "bead_id": args.bead_id, "repo": repo,
-            "blocked_reason": latest_blocked[:400], "labels": sorted(labels),
-        }
-
-    return {
-        "status": "protocol_violation", "next_action": "stop",
-        "bead_id": args.bead_id, "repo": repo, "labels": sorted(labels),
-        "reason": (
-            "Builder did not swap in-progress -> needs-review "
-            "(and filed no BLOCKED comment)."
-        ),
+    status = "blocked" if latest_blocked else "protocol_violation"
+    reason = latest_blocked or (
+        "Builder did not swap in-progress -> needs-review "
+        "(and filed no BLOCKED comment)."
+    )
+    triage = _triage_fields(args.bead_id, repo, status, reason, args.no_sync)
+    out_labels = sorted(
+        labels - {"in-progress"} if triage["in_progress_cleared"] else labels
+    )
+    payload: dict[str, Any] = {
+        "status": status, "next_action": "stop",
+        "bead_id": args.bead_id, "repo": repo, "labels": out_labels, **triage,
     }
+    payload["blocked_reason" if latest_blocked else "reason"] = reason[:400]
+    return payload
 
 
 def open_blocking_bugs(bead_id: str) -> list[str]:
@@ -424,55 +463,33 @@ def cmd_report(_args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Deterministic orchestrator control plane"
-    )
+    parser = argparse.ArgumentParser(description="Deterministic orchestrator CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_next = sub.add_parser(
-        "next", help="Run pre-flight checks and pick the next deterministic action"
-    )
+    p_next = sub.add_parser("next", help="Pick the next deterministic action")
     p_next.add_argument("--bead", default=None, help="Optional explicit bead ID")
+    p_next.add_argument("--work-dir", default=os.getcwd(), help="Workspace root")
     p_next.add_argument(
-        "--work-dir",
-        default=os.getcwd(),
-        help=(
-            "Optional workspace root (no persistent clones required; "
-            "only checks legacy checkouts if present)"
-        ),
+        "--skip-hygiene", action="store_true", help="Skip epic hygiene when drained"
     )
-    p_next.add_argument(
-        "--skip-hygiene",
-        action="store_true",
-        help="Do not suggest epic hygiene when queues drain",
-    )
-
-    p_pb = sub.add_parser(
-        "post-build", help="Validate builder handoff and sync bead repo"
-    )
-    p_pb.add_argument("bead_id")
-    p_pb.add_argument("--no-sync", action="store_true")
-
-    p_pr = sub.add_parser(
-        "post-review", help="Validate reviewer outcome and sync bead repo"
-    )
-    p_pr.add_argument("bead_id")
-    p_pr.add_argument("--no-sync", action="store_true")
-
+    for name, msg in (
+        ("post-build", "Validate builder handoff and sync bead repo"),
+        ("post-review", "Validate reviewer outcome and sync bead repo"),
+    ):
+        p = sub.add_parser(name, help=msg)
+        p.add_argument("bead_id")
+        p.add_argument("--no-sync", action="store_true")
     sub.add_parser("report", help="Emit deterministic final-report summary JSON")
 
     args = parser.parse_args(argv)
     handlers = {
-        "next": cmd_next,
-        "post-build": cmd_post_build,
-        "post-review": cmd_post_review,
-        "report": cmd_report,
+        "next": cmd_next, "post-build": cmd_post_build,
+        "post-review": cmd_post_review, "report": cmd_report,
     }
     try:
         out = handlers[args.cmd](args)
     except Exception as exc:  # noqa: BLE001
-        err = {"action": "stop", "reason": "error", "error": str(exc)}
-        print(json.dumps(err), file=sys.stdout)
+        print(json.dumps({"action": "stop", "reason": "error", "error": str(exc)}))
         return 1
     print(json.dumps(out, indent=2))
     return 0
