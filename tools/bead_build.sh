@@ -59,10 +59,21 @@ sync_epic_branch() {
       echo "[bead-build] Merged ${root_ref} into ${epic_branch} to keep epic branch up to date."
     else
       git -C "$repo_dir" merge --abort >/dev/null 2>&1 || true
-      echo "BLOCKED: merge conflict syncing ${root_ref} into ${epic_branch} in ${repo_dir}." >&2
+      start_block_reason="merge conflict syncing ${root_ref} into ${epic_branch} in ${repo_dir}."
+      echo "BLOCKED: ${start_block_reason}" >&2
       return 1
     fi
   fi
+}
+
+resolve_blocked_epic() {
+  local blocked_id="$1"
+  local meta_json
+  meta_json="$(PARSE_BEAD_META_JSON=1 parse_bead_meta "$blocked_id" 2>/dev/null || true)"
+  if [[ -z "$meta_json" ]]; then
+    return 0
+  fi
+  python3 -c 'import json, sys; print((json.loads(sys.stdin.read()).get("parent_epic") or "").strip())' <<< "$meta_json" 2>/dev/null || true
 }
 
 has_mise_config() {
@@ -113,13 +124,18 @@ case "$action" in
     id="$1"
     start_ok=0
     start_last_cmd=""
+    start_block_reason=""
     start_cleanup() {
       local rc=$?
       trap - EXIT ERR
       if [[ "$start_ok" != 1 ]]; then
         bead_ws_cleanup build "$id" >/dev/null 2>&1 || true
         bd label remove "$id" in-progress >/dev/null 2>&1 || true
-        bd comment "$id" "BLOCKED: start failed: exit ${rc} at '${start_last_cmd}'" >/dev/null 2>&1 || true
+        if [[ -n "$start_block_reason" ]]; then
+          bd comment "$id" "BLOCKED: ${start_block_reason}" >/dev/null 2>&1 || true
+        else
+          bd comment "$id" "BLOCKED: start failed: exit ${rc} at '${start_last_cmd}'" >/dev/null 2>&1 || true
+        fi
         sync_forgejo
       fi
       exit "$rc"
@@ -137,6 +153,17 @@ case "$action" in
     repo_dir="$(ensure_repo "$ws_dir" "$repo_spec")"
     if [[ -z "$parent" ]]; then
       parent="$(detect_root_branch "$repo_dir")"
+    fi
+    if [[ "$parent" == bead/* ]] \
+      && ! git -C "$repo_dir" rev-parse --verify "$parent" >/dev/null 2>&1 \
+      && ! git -C "$repo_dir" rev-parse --verify "origin/$parent" >/dev/null 2>&1; then
+      blocked_id="${parent#bead/}"
+      blocked_epic="$(resolve_blocked_epic "$blocked_id")"
+      if [[ -n "$blocked_epic" ]]; then
+        parent="epic/${blocked_epic}"
+      else
+        parent="$(detect_root_branch "$repo_dir")"
+      fi
     fi
     if [[ "$parent" == epic/* ]]; then
       sync_epic_branch "$repo_dir" "$parent"

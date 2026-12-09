@@ -32,6 +32,7 @@ Follow this 4-stage planning loop strictly:
    - **HITL bead rules (MANDATORY whenever any child has `Manual test (HITL)` ≠ `none`):**
      - Ticket descriptions specify concise HITL acceptance criteria, expected-output fixture / `--actual-cmd` expectations, and any side-effecting `Reviewer prep:` items—not final human work instructions. Actionable step-by-step HITL work instructions MUST be authored and posted as a ticket comment by `reviewer` via `bead-review hitl --steps` when transitioning to `needs-hitl`.
      - Beads with `Manual test (HITL)` ≠ `none` MUST be type `task`, labeled `hitl-required`, titled `[HITL] …`, and commit expected-output fixtures (or a 1-command check script, e.g. `check-output.ps1` / `check.sh`) for every PASS check so every PASS criterion is mechanically verifiable.
+     - **In-game HITL explicit invocation:** In-game HITL validation tests/harnesses MUST NOT auto-run on world entry or in the default execution space; they MUST only run when initiated by an explicit function call. For in-game HITL beads, `Manual test (HITL)` acceptance criteria MUST specify the explicit invocation entry point.
      - Any reviewer prep with side effects (e.g. publishing a prerelease, uploading assets) MUST be listed as a MANDATORY numbered `Reviewer prep:` block in the bead description.
      - The parent **epic** description MUST include a `=== HUMAN ACTION REQUIRED ===` section naming every `[HITL]` child bead.
    - Show the dependency order and **stop to ask the user** to approve, split, cut, or reorder before creating any beads.

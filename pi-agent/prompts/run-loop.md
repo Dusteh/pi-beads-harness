@@ -26,17 +26,18 @@ Repeat for `cycle = 1 .. <max-cycles>` (default `10`):
    - Run `bead-orch post-build <bead_id>`.
    - Inspect returned JSON `status`:
      - **`ready_for_review`**: Proceed to **Step 3 (Review)** for `<bead_id>`.
-     - **`blocked`** or **`protocol_violation`**: **STOP immediately** (do NOT commit WIP changes or file ad-hoc blocker beads from the orchestrator) and go to **Step 4 (Final Report)** with `blocked_reason` / `reason`.
+     - **`blocked`** or **`protocol_violation`**: **STOP immediately** (do NOT commit WIP changes or file ad-hoc blocker beads from the orchestrator) and go to **Step 4 (Final Report)** with `blocked_reason` / `reason` and any deterministically auto-filed P0 ticket fields (`filed_ticket_id`, `filed_ticket_repo`, `auto_blocked_bead`).
 
 3. **Review phase & deterministic outcome verification:**
    - **Circuit-breaker:** If the **same** `<bead_id>` has already returned `failed_with_defect` twice in this `/run-loop` run, **STOP immediately** and go to **Step 4 (Final Report)**.
    - Delegate to **`reviewer`** (ephemeral) with `Review bead <bead_id> (Repo: <repo>, local dir: <local_dir>) following the reviewer merge-gate workflow (bead-review start -> evaluate 4 criteria -> bead-review pass|hitl|fail).` (or the `prompt` from `bead-orch next` when dispatched directly to review).
    - Run `bead-orch post-review <bead_id>` (this validates the `bd` state transition AND runs scoped `forgejo-sync push --repo <repo>`).
-   - If `outcome == "protocol_violation"`, **STOP immediately** and go to **Step 4 (Final Report)**.
+   - If `outcome == "protocol_violation"`, **STOP immediately** and go to **Step 4 (Final Report)** with `reason` and any auto-filed P0 ticket fields (`filed_ticket_id`, `filed_ticket_repo`, `auto_blocked_bead`).
    - Record a 1-line cycle summary (`cycle #`, `bead_id`, `outcome`) and proceed to the next iteration.
 
 4. **Final Report:**
    - Run `bead-orch report && bd status`.
    - Print a concise table of every cycle completed and the exact stop reason.
+   - If stopped on `blocked` or `protocol_violation`, report the deterministically auto-filed P0 ticket (`filed_ticket_id`, `filed_ticket_repo`, `auto_blocked_bead`). **NEVER** ask the human to manually fix a process-created issue—only direct them to plan/approve the filed P0 ticket if it is labeled `needs-plan`.
    - From `bead-orch report`, print a prominent **`ACTION NEEDED (HITL)`** section **ONLY** for `needs_hitl` beads actually labeled `needs-hitl` (with a reviewer-posted HITL comment), printing their actionable steps from the reviewer-posted HITL comment and `/hitl <id> pass|fail`.
    - List any unbuilt/in-queue `upcoming_hitl` (`hitl-required`) beads separately under **`Upcoming (not yet ready for HITL — still in build/review queue)`** (IDs/titles only—without dumping pre-filled steps or suggesting `/hitl`).
