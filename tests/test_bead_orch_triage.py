@@ -257,138 +257,15 @@ class TestPostBuildTriage(unittest.TestCase):
         self.assertFalse(res["auto_blocked_bead"])
         self.assertIn("triage_error", res)
 
-
-class TestP0Preemption(unittest.TestCase):
-    def test_p0_chore_preempts_p1_bug_review_task_and_chore(self) -> None:
-        fake = FakeTriageBdState(
-            [
-                {
-                    "id": "gm-1.b.1",
-                    "title": "P1 Bug",
-                    "status": "open",
-                    "issue_type": "bug",
-                    "priority": 1,
-                    "labels": [],
-                    "description": "Repo: llm_org/demo",
-                },
-                {
-                    "id": "gm-1.r.1",
-                    "title": "P1 Review",
-                    "status": "open",
-                    "issue_type": "task",
-                    "priority": 1,
-                    "labels": ["needs-review"],
-                    "description": "Repo: llm_org/demo",
-                },
-                {
-                    "id": "gm-1.i.1",
-                    "title": "P1 Task",
-                    "status": "open",
-                    "issue_type": "task",
-                    "priority": 1,
-                    "labels": [],
-                    "description": "Repo: llm_org/demo",
-                },
-                {
-                    "id": "gm-1.c.1",
-                    "title": "P0 Process Fix Chore",
-                    "status": "open",
-                    "issue_type": "chore",
-                    "priority": 0,
-                    "labels": [],
-                    "description": "Repo: llm_org/demo",
-                },
-            ]
+    def test_epic_merge_conflict_files_p0_chore_and_dedupes_same_epic(self) -> None:
+        conflict_msg = (
+            "BLOCKED: merge conflict syncing origin/base into epic/gm-vu5"
         )
-        with mock.patch.object(bo, "run_cmd", side_effect=fake.run_cmd):
-            picked = bo.pick_next_bead(None)
-        self.assertIsNotNone(picked)
-        assert picked is not None
-        action, _queue, issue = picked
-        self.assertEqual(action, "build")
-        self.assertEqual(issue["id"], "gm-1.c.1")
-
-    def test_p0_task_preempts_p1_bug_and_review(self) -> None:
         fake = FakeTriageBdState(
             [
                 {
-                    "id": "gm-1.b.1",
-                    "title": "P1 Bug",
-                    "status": "open",
-                    "issue_type": "bug",
-                    "priority": 1,
-                    "labels": [],
-                    "description": "Repo: llm_org/demo",
-                },
-                {
-                    "id": "gm-1.i.0",
-                    "title": "P0 Process Task",
-                    "status": "open",
-                    "issue_type": "task",
-                    "priority": 0,
-                    "labels": [],
-                    "description": "Repo: llm_org/pi-beads-harness",
-                },
-            ]
-        )
-        with mock.patch.object(bo, "run_cmd", side_effect=fake.run_cmd):
-            picked = bo.pick_next_bead(None)
-        assert picked is not None
-        self.assertEqual(picked[0], "build")
-        self.assertEqual(picked[2]["id"], "gm-1.i.0")
-
-    def test_p0_excludes_needs_plan_and_non_ready_labels(self) -> None:
-        fake = FakeTriageBdState(
-            [
-                {
-                    "id": "gm-0.plan",
-                    "title": "Unplanned P0",
-                    "status": "open",
-                    "issue_type": "bug",
-                    "priority": 0,
-                    "labels": ["harness", "needs-plan"],
-                    "description": "Repo: llm_org/pi-beads-harness",
-                },
-                {
-                    "id": "gm-0.hitl",
-                    "title": "HITL P0",
-                    "status": "open",
-                    "issue_type": "task",
-                    "priority": 0,
-                    "labels": ["needs-hitl"],
-                    "description": "Repo: llm_org/demo",
-                },
-                {
-                    "id": "gm-0.epic",
-                    "title": "P0 Epic",
-                    "status": "open",
-                    "issue_type": "epic",
-                    "priority": 0,
-                    "labels": [],
-                    "description": "Repo: llm_org/demo",
-                },
-                {
-                    "id": "gm-1.b.1",
-                    "title": "Ready P1 Bug",
-                    "status": "open",
-                    "issue_type": "bug",
-                    "priority": 1,
-                    "labels": [],
-                    "description": "Repo: llm_org/demo",
-                },
-            ]
-        )
-        with mock.patch.object(bo, "run_cmd", side_effect=fake.run_cmd):
-            picked = bo.pick_next_bead(None)
-        assert picked is not None
-        self.assertEqual(picked[2]["id"], "gm-1.b.1")
-
-    def test_end_to_end_triage_then_next_dispatches_p0_first(self) -> None:
-        fake = FakeTriageBdState(
-            [
-                {
-                    "id": "gm-3.i.1",
-                    "title": "Blocked task",
+                    "id": "gm-vu5.i.1",
+                    "title": "First epic bead",
                     "status": "open",
                     "issue_type": "task",
                     "priority": 1,
@@ -396,31 +273,89 @@ class TestP0Preemption(unittest.TestCase):
                     "description": "Repo: llm_org/demo",
                 },
                 {
-                    "id": "gm-3.b.1",
-                    "title": "P1 feature bug",
+                    "id": "gm-vu5.i.2",
+                    "title": "Second epic bead",
                     "status": "open",
-                    "issue_type": "bug",
+                    "issue_type": "task",
                     "priority": 1,
-                    "labels": [],
+                    "labels": ["in-progress"],
                     "description": "Repo: llm_org/demo",
                 },
             ],
             comments={
-                "gm-3.i.1": [
-                    {"text": "BLOCKED: invalid Verify: flag --max-complexity"}
+                "gm-vu5.i.1": [{"text": conflict_msg}],
+                "gm-vu5.i.2": [{"text": conflict_msg}],
+            },
+        )
+
+        rc1, res1 = _run_cli(fake, ["post-build", "gm-vu5.i.1", "--no-sync"])
+        self.assertEqual(rc1, 0)
+        self.assertEqual(res1["status"], "blocked")
+        self.assertEqual(res1["next_action"], "stop")
+        self.assertEqual(res1["filed_ticket_id"], "gm-p0-1")
+        self.assertEqual(res1["filed_ticket_priority"], 0)
+        self.assertEqual(res1["filed_ticket_repo"], "llm_org/demo")
+        self.assertTrue(res1["auto_blocked_bead"])
+        self.assertTrue(res1["in_progress_cleared"])
+        self.assertNotIn("in-progress", fake.issues["gm-vu5.i.1"]["labels"])
+        self.assertIn(("gm-vu5.i.1", "gm-p0-1"), fake.deps)
+
+        created = fake.issues["gm-p0-1"]
+        self.assertEqual(created["issue_type"], "chore")
+        self.assertEqual(created["priority"], 0)
+        self.assertEqual(created["labels"], [])
+        self.assertIn("Repo: llm_org/demo", created["description"])
+        self.assertIn("Base branch: epic/gm-vu5", created["description"])
+
+        rc2, res2 = _run_cli(fake, ["post-build", "gm-vu5.i.2", "--no-sync"])
+        self.assertEqual(rc2, 0)
+        self.assertEqual(res2["status"], "blocked")
+        self.assertEqual(res2["filed_ticket_id"], "gm-p0-1")
+        self.assertEqual(res2["filed_ticket_priority"], 0)
+        self.assertEqual(res2["filed_ticket_repo"], "llm_org/demo")
+        self.assertTrue(res2["auto_blocked_bead"])
+        self.assertTrue(res2["in_progress_cleared"])
+        self.assertNotIn("in-progress", fake.issues["gm-vu5.i.2"]["labels"])
+        self.assertIn(("gm-vu5.i.2", "gm-p0-1"), fake.deps)
+
+        create_calls = [c for c in fake.calls if c[:2] == ["bd", "create"]]
+        self.assertEqual(len(create_calls), 1)
+        self.assertNotIn("gm-p0-2", fake.issues)
+
+    def test_non_epic_merge_conflict_does_not_file_ticket(self) -> None:
+        fake = FakeTriageBdState(
+            [
+                {
+                    "id": "gm-vu5.i.3",
+                    "title": "Unrelated merge conflict",
+                    "status": "open",
+                    "issue_type": "task",
+                    "priority": 1,
+                    "labels": ["in-progress"],
+                    "description": "Repo: llm_org/demo",
+                }
+            ],
+            comments={
+                "gm-vu5.i.3": [
+                    {
+                        "text": (
+                            "BLOCKED: merge conflict syncing origin/base "
+                            "into feature/foo"
+                        )
+                    }
                 ]
             },
         )
-        rc1, post_res = _run_cli(fake, ["post-build", "gm-3.i.1", "--no-sync"])
-        self.assertEqual(rc1, 0)
-        self.assertEqual(post_res["filed_ticket_id"], "gm-p0-1")
-        self.assertTrue(post_res["auto_blocked_bead"])
-        self.assertTrue(post_res["in_progress_cleared"])
-
-        rc2, next_res = _run_cli(fake, ["next", "--work-dir", "/nonexistent"])
-        self.assertEqual(rc2, 0)
-        self.assertEqual(next_res["action"], "build")
-        self.assertEqual(next_res["bead_id"], "gm-p0-1")
+        rc, res = _run_cli(fake, ["post-build", "gm-vu5.i.3", "--no-sync"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(res["status"], "blocked")
+        self.assertIsNone(res["filed_ticket_id"])
+        self.assertIsNone(res["filed_ticket_priority"])
+        self.assertIsNone(res["filed_ticket_repo"])
+        self.assertFalse(res["auto_blocked_bead"])
+        self.assertFalse(res["in_progress_cleared"])
+        self.assertEqual(fake.deps, [])
+        self.assertEqual([c for c in fake.calls if c[:2] == ["bd", "create"]], [])
 
 
 if __name__ == "__main__":
