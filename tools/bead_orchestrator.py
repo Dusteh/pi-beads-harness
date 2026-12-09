@@ -2,7 +2,8 @@
 """Deterministic orchestrator control plane for pi-beads-harness.
 
 Replaces ad-hoc LLM bash polling with a single state-machine CLI:
-  bead-orch next [--bead <id>] [--epic <id>] [--repo <owner/repo>] [--work-dir <dir>] [--skip-hygiene]
+  bead-orch next [--bead <id>] [--epic <id>] [--repo <owner/repo>]
+                 [--work-dir <dir>] [--skip-hygiene]
   bead-orch post-build <id> [--no-sync]
   bead-orch post-review <id> [--no-sync]
   bead-orch report
