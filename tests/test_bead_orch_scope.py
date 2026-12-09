@@ -9,8 +9,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools" / "lib"))
+sys.path.insert(0, str(ROOT / "tests"))
 
 import orch_scope
+from test_bead_orchestrator import FakeBdState, run_next
 
 
 def _extract_repo(desc: str) -> str:
@@ -215,6 +217,134 @@ class EpicMatchesScopeTest(unittest.TestCase):
                 no_repo_entry, repo="llm_org/pi-beads-harness"
             )
         )
+
+
+def _bd_item(
+    iid: str,
+    *,
+    repo: str = "llm_org/pi-beads-harness",
+    issue_type: str = "task",
+    priority: int = 2,
+    status: str = "open",
+    labels: list[str] | None = None,
+    parent: str | None = None,
+) -> dict[str, object]:
+    item: dict[str, object] = {
+        "id": iid,
+        "title": f"Title {iid}",
+        "status": status,
+        "issue_type": issue_type,
+        "priority": priority,
+        "labels": list(labels or []),
+        "description": f"Repo: {repo}\n\nGoal: {iid}",
+    }
+    if parent is not None:
+        item["parent"] = parent
+    return item
+
+
+class ScopedCmdNextTest(unittest.TestCase):
+    def test_scoped_next_selects_in_scope_and_skips_higher_priority_other(self) -> None:
+        fake = FakeBdState([
+            _bd_item("gm-other.b.1", repo="llm_org/other-repo", issue_type="bug", priority=0),
+            _bd_item("gm-s5a.i.1", repo="llm_org/other-repo", parent="gm-s5a", priority=1),
+            _bd_item("gm-s5a.i.2", repo="llm_org/pi-beads-harness", parent="gm-s5a", priority=2),
+            _bd_item("gm-s5a.c.1", repo="llm_org/pi-beads-harness", issue_type="chore", priority=3),
+        ])
+        out_epic = run_next(fake, ["--epic", "gm-s5a"])
+        self.assertEqual(out_epic["action"], "build")
+        self.assertEqual(out_epic["bead_id"], "gm-s5a.i.1")
+
+        out_repo = run_next(fake, ["--repo", "LLM_ORG/pi-beads-harness.git/"])
+        self.assertEqual(out_repo["action"], "build")
+        self.assertEqual(out_repo["bead_id"], "gm-s5a.i.2")
+
+        out_both = run_next(fake, ["--epic", "gm-s5a", "--repo", "llm_org/pi-beads-harness"])
+        self.assertEqual(out_both["action"], "build")
+        self.assertEqual(out_both["bead_id"], "gm-s5a.i.2")
+
+    def test_scoped_next_filters_reviews_and_chores(self) -> None:
+        fake = FakeBdState([
+            _bd_item(
+                "gm-other.i.1",
+                repo="llm_org/other-repo",
+                priority=0,
+                labels=["needs-review"],
+            ),
+            _bd_item(
+                "gm-s5a.i.3",
+                repo="llm_org/pi-beads-harness",
+                parent="gm-s5a",
+                priority=2,
+                labels=["needs-review"],
+            ),
+            _bd_item("gm-other.c.1", repo="llm_org/other-repo", issue_type="chore", priority=0),
+            _bd_item("gm-s5a.c.2", repo="llm_org/pi-beads-harness", issue_type="chore", priority=3),
+        ])
+        out_rev = run_next(fake, ["--epic", "gm-s5a"])
+        self.assertEqual(out_rev["action"], "review")
+        self.assertEqual(out_rev["bead_id"], "gm-s5a.i.3")
+
+        # Close in-scope review; should fall through to in-scope chore, ignoring other-repo chore
+        fake.issues["gm-s5a.i.3"]["status"] = "closed"
+        out_chore = run_next(fake, ["--repo", "llm_org/pi-beads-harness"])
+        self.assertEqual(out_chore["action"], "build")
+        self.assertEqual(out_chore["queue"], "chore")
+        self.assertEqual(out_chore["bead_id"], "gm-s5a.c.2")
+
+    def test_unrelated_orphan_bypassed_while_in_scope_orphan_stops(self) -> None:
+        fake = FakeBdState([
+            _bd_item("gm-other.i.1", repo="llm_org/other-repo", labels=["in-progress"]),
+            _bd_item("gm-s5a.i.2", repo="llm_org/pi-beads-harness", parent="gm-s5a"),
+        ])
+        # Unrelated orphan is ignored when scoped to gm-s5a or pi-beads-harness
+        out_epic = run_next(fake, ["--epic", "gm-s5a"])
+        self.assertEqual(out_epic["action"], "build")
+        self.assertEqual(out_epic["bead_id"], "gm-s5a.i.2")
+
+        out_repo = run_next(fake, ["--repo", "llm_org/pi-beads-harness"])
+        self.assertEqual(out_repo["action"], "build")
+        self.assertEqual(out_repo["bead_id"], "gm-s5a.i.2")
+
+        # In-scope orphan MUST stop
+        out_stop = run_next(fake, ["--epic", "gm-other"])
+        self.assertEqual(out_stop["action"], "stop")
+        self.assertEqual(out_stop["reason"], "orphaned_in_progress")
+        self.assertEqual(out_stop["bead_id"], "gm-other.i.1")
+
+    def test_scoped_hygiene_dispatch_and_non_matching_drains(self) -> None:
+        fake = FakeBdState([
+            _bd_item("gm-other", repo="llm_org/other-repo", issue_type="epic", priority=1),
+            _bd_item("gm-other.i.1", repo="llm_org/other-repo", status="closed"),
+            _bd_item("gm-s5a", repo="llm_org/pi-beads-harness", issue_type="epic", priority=2),
+            _bd_item("gm-s5a.i.1", repo="llm_org/pi-beads-harness", status="closed"),
+        ])
+        out_epic = run_next(fake, ["--epic", "gm-s5a"])
+        self.assertEqual(out_epic["action"], "hygiene")
+        self.assertEqual(out_epic["bead_id"], "gm-s5a")
+
+        out_repo = run_next(fake, ["--repo", "llm_org/pi-beads-harness"])
+        self.assertEqual(out_repo["action"], "hygiene")
+        self.assertEqual(out_repo["bead_id"], "gm-s5a")
+
+        out_miss = run_next(fake, ["--epic", "gm-nonexistent"])
+        self.assertEqual(out_miss["action"], "stop")
+        self.assertEqual(out_miss["reason"], "queue_drained")
+
+    def test_scoped_queue_drained_when_only_out_of_scope_beads_exist(self) -> None:
+        fake = FakeBdState([
+            _bd_item("gm-other.b.1", repo="llm_org/other-repo", issue_type="bug", priority=0),
+            _bd_item("gm-other.i.1", repo="llm_org/other-repo", labels=["needs-review"]),
+            _bd_item("gm-other.i.2", repo="llm_org/other-repo", issue_type="task"),
+            _bd_item("gm-other.c.1", repo="llm_org/other-repo", issue_type="chore"),
+        ])
+        out_epic = run_next(fake, ["--epic", "gm-s5a"])
+        self.assertEqual(out_epic["action"], "stop")
+        self.assertEqual(out_epic["reason"], "queue_drained")
+
+        out_repo = run_next(fake, ["--repo", "llm_org/pi-beads-harness"])
+        self.assertEqual(out_repo["action"], "stop")
+        self.assertEqual(out_repo["reason"], "queue_drained")
 
 
 if __name__ == "__main__":
