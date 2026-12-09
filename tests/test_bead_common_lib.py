@@ -61,7 +61,8 @@ class CommonLibTest(unittest.TestCase):
             self.assertEqual(p_skip.returncode, 0, p_skip.stderr)
             self.assertEqual(p_skip.stdout.strip(), "")
 
-            # Failure path: fail-fast non-zero exit + Forgejo-unreachable error on stderr
+            # Failure path: fail-fast non-zero exit + Forgejo-unreachable error
+            # on stderr
             p_fail = bash(
                 f'set -e; source "{LIB}"; do_sync=true; sync_forgejo; echo AFTER',
                 {**base_env, "FAKE_FAIL": "1"},
