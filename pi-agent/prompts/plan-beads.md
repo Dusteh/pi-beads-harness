@@ -18,6 +18,7 @@ Rules for every child bead:
   - `Goal:` `<1-3 crisp bullets>`
   - `Out of scope:` `<explicit boundaries>`
   - `Verify:` `<exact shell command that must exit 0, e.g. project linter && test suite>`
-  - `Manual test (HITL):` `<none, or exact in-game steps if manual testing is required before closing>`
+  - `Manual test (HITL):` `<none, or concise HITL acceptance criteria if manual testing is required before closing>`
+- **In-game HITL explicit invocation:** In-game HITL validation tests/harnesses MUST NOT auto-run on world entry or in the default execution space; they MUST only run when initiated by an explicit function call. For in-game HITL beads, `Manual test (HITL)` acceptance criteria MUST specify the explicit invocation entry point.
 - Wire dependencies with `bd dep add <child> <blocker>` so `bd ready --type task` surfaces only unblocked work in the right order.
 - When done, print `bd graph` (or `bd ready --type task`) and stop for review.
