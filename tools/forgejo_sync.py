@@ -9,9 +9,9 @@ DEPRECATION NOTE:
 
 Usage:
   forgejo-sync init-org [--org <org-name>]
-  forgejo-sync sync [--repo owner/repo] [--bd-dir path]
+  forgejo-sync sync [--repo owner/repo] [--org <org-name>] [--bd-dir path]
   forgejo-sync push [--repo owner/repo] [--bd-dir path]
-  forgejo-sync pull --repo owner/repo [--bd-dir path]
+  forgejo-sync pull [--repo owner/repo] [--org <org-name>] [--bd-dir path]
   forgejo-sync pr --epic <epic-id> --head <branch> [--base <root>] [--repo owner/repo] [--notes <text> | --notes-file <path>]
   forgejo-sync attach --bead <bead-id> [--repo owner/repo] <file1> [file2 ...]
 """
@@ -89,11 +89,30 @@ def resolve_config(args: argparse.Namespace) -> tuple[str, str]:
     return url, token
 
 
+def resolve_org(args: argparse.Namespace) -> str:
+    dotenv = load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+    return args.org or os.environ.get("GIT_ORG") or dotenv.get("GIT_ORG") or "llm_org"
+
+
+class ForgejoError(RuntimeError):
+    """Raised on Forgejo connection or HTTP errors."""
+
+
 class ForgejoClient:
-    def __init__(self, base_url: str, token: str) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        token: str,
+        *,
+        retries: int = 3,
+        retry_delay: float = 0.5,
+    ) -> None:
         self.api = f"{base_url}/api/v1"
         self.token = token
+        self.retries = max(1, retries)
+        self.retry_delay = max(0.0, retry_delay)
         self._label_cache: dict[str, dict[str, int]] = {}
+        self._canonical_repo_cache: dict[str, str] = {}
 
     def request(self, method: str, path: str, payload: dict | None = None) -> object:
         url = f"{self.api}{path}"
@@ -105,19 +124,53 @@ class ForgejoClient:
         if data is not None:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        for attempt in range(5):
+        for attempt in range(self.retries):
             try:
                 with urllib.request.urlopen(req, timeout=15) as resp:
                     raw = resp.read().decode("utf-8")
                     return json.loads(raw) if raw else {}
             except urllib.error.HTTPError as e:
                 body = e.read().decode("utf-8", errors="replace")
-                raise RuntimeError(f"Forgejo {method} {path} -> HTTP {e.code}: {body}") from e
-            except urllib.error.URLError:
-                if attempt == 4:
-                    raise
-                time.sleep(2)
+                raise ForgejoError(f"Forgejo {method} {path} -> HTTP {e.code}: {body}") from e
+            except (urllib.error.URLError, TimeoutError, OSError) as e:
+                if attempt == self.retries - 1:
+                    raise ForgejoError(f"Forgejo {method} {path} connection error: {e}") from e
+                if self.retry_delay > 0:
+                    time.sleep(self.retry_delay)
         return {}
+
+    def list_org_repos(self, org: str) -> list[dict]:
+        repos: list[dict] = []
+        page = 1
+        while True:
+            q = urllib.parse.urlencode({"limit": 50, "page": page})
+            batch = self.request("GET", f"/orgs/{org}/repos?{q}")
+            if not isinstance(batch, list) or not batch:
+                break
+            for r in batch:
+                if not isinstance(r, dict):
+                    continue
+                full_name = str(r.get("full_name") or "").strip()
+                if full_name:
+                    self._canonical_repo_cache[full_name] = full_name
+                if not r.get("archived"):
+                    repos.append(r)
+            if len(batch) < 50:
+                break
+            page += 1
+        return repos
+
+    def canonical_repo_name(self, repo: str) -> str:
+        slug = repo.strip().removesuffix(".git")
+        if slug in self._canonical_repo_cache:
+            return self._canonical_repo_cache[slug]
+        res = self.request("GET", f"/repos/{slug}")
+        full_name = slug
+        if isinstance(res, dict) and res.get("full_name"):
+            full_name = str(res["full_name"]).strip()
+        self._canonical_repo_cache[slug] = full_name
+        self._canonical_repo_cache[full_name] = full_name
+        return full_name
 
     def list_issues(self, repo: str, state: str = "all") -> list[dict]:
         issues: list[dict] = []
@@ -182,18 +235,23 @@ class ForgejoClient:
             "Content-Type": f"multipart/form-data; boundary={boundary}",
         }
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-        for attempt in range(5):
+        for attempt in range(self.retries):
             try:
                 with urllib.request.urlopen(req, timeout=30) as resp:
                     raw = resp.read().decode("utf-8")
                     return json.loads(raw) if raw else {}
             except urllib.error.HTTPError as e:
                 err_body = e.read().decode("utf-8", errors="replace")
-                raise RuntimeError(f"Forgejo POST /repos/{repo}/issues/{number}/assets -> HTTP {e.code}: {err_body}") from e
-            except urllib.error.URLError:
-                if attempt == 4:
-                    raise
-                time.sleep(2)
+                raise ForgejoError(
+                    f"Forgejo POST /repos/{repo}/issues/{number}/assets -> HTTP {e.code}: {err_body}"
+                ) from e
+            except (urllib.error.URLError, TimeoutError, OSError) as e:
+                if attempt == self.retries - 1:
+                    raise ForgejoError(
+                        f"Forgejo POST /repos/{repo}/issues/{number}/assets connection error: {e}"
+                    ) from e
+                if self.retry_delay > 0:
+                    time.sleep(self.retry_delay)
         return {}
 
     def ensure_org(self, org_name: str, visibility: str = "private") -> bool:
@@ -301,18 +359,36 @@ def extract_repo(issue: dict, all_issues: dict[str, dict]) -> str | None:
     return None
 
 
+def discover_repos(client: ForgejoClient, bd_dir: str | None, org: str) -> list[str]:
+    org_repos = client.list_org_repos(org)
+    canonical: set[str] = set()
+    for r in org_repos:
+        full_name = str(r.get("full_name") or "").strip()
+        if full_name:
+            canonical.add(full_name)
+
+    issues = export_bd_issues(bd_dir)
+    by_id = {i["id"]: i for i in issues}
+    bd_repos = sorted({r for i in issues if (r := extract_repo(i, by_id))})
+    for raw_repo in bd_repos:
+        canonical.add(client.canonical_repo_name(raw_repo))
+    return sorted(canonical)
+
+
 def sync_push(client: ForgejoClient, bd_dir: str | None, filter_repo: str | None) -> None:
     issues = export_bd_issues(bd_dir)
     by_id = {i["id"]: i for i in issues}
+    canonical_filter = client.canonical_repo_name(filter_repo) if filter_repo else None
     by_repo: dict[str, list[dict]] = {}
     skipped_no_repo: list[str] = []
     for issue in issues:
-        repo = extract_repo(issue, by_id)
-        if not repo:
+        raw_repo = extract_repo(issue, by_id)
+        if not raw_repo:
             if (issue.get("status") or "").lower() != "closed":
                 skipped_no_repo.append(issue["id"])
             continue
-        if filter_repo and repo != filter_repo:
+        repo = client.canonical_repo_name(raw_repo)
+        if canonical_filter and repo != canonical_filter:
             continue
         by_repo.setdefault(repo, []).append(issue)
 
@@ -723,8 +799,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Temporary Forgejo <-> bd issue sync bridge")
     parser.add_argument("action", choices=["init-org", "push", "pull", "sync", "pr", "attach"])
     parser.add_argument("files", nargs="*", help="Attachment file paths (for action=attach)")
-    parser.add_argument("--org", help="Forgejo organization name (for action=init-org; default: GIT_ORG or llm_org)")
-    parser.add_argument("--repo", help="Forgejo owner/repo slug (required for pull)")
+    parser.add_argument("--org", help="Forgejo organization name (default: GIT_ORG or llm_org)")
+    parser.add_argument("--repo", help="Forgejo owner/repo slug (optional; discovers org + bd repos when omitted)")
     parser.add_argument("--bd-dir", help="Optional directory containing .beads (passed to bd -C)")
     parser.add_argument("--bead", help="Bead ID (required for attach)")
     parser.add_argument("--epic", help="Epic bead ID (required for pr)")
@@ -739,50 +815,51 @@ def main() -> int:
     url, token = resolve_config(args)
     client = ForgejoClient(url, token)
 
-    if args.action == "init-org":
-        dotenv = load_dotenv(Path(__file__).resolve().parent.parent / ".env")
-        org_name = args.org or os.environ.get("GIT_ORG") or dotenv.get("GIT_ORG") or "llm_org"
-        org_created = client.ensure_org(org_name)
-        labels_created, labels_existing = client.ensure_org_labels(org_name)
-        status = "created" if org_created else "exists"
-        print(
-            f"[init-org] org={org_name} status={status} "
-            f"labels_created={labels_created} labels_existing={labels_existing}"
-        )
-        return 0
+    try:
+        if args.action == "init-org":
+            org_name = resolve_org(args)
+            org_created = client.ensure_org(org_name)
+            labels_created, labels_existing = client.ensure_org_labels(org_name)
+            status = "created" if org_created else "exists"
+            print(
+                f"[init-org] org={org_name} status={status} "
+                f"labels_created={labels_created} labels_existing={labels_existing}"
+            )
+            return 0
 
-    if args.action == "attach":
-        if not args.bead or not args.files:
-            raise SystemExit("ERROR: --bead <bead-id> and at least one file path are required for 'attach'.")
-        attach_files_to_bead(client, args.bd_dir, args.bead, args.files, args.repo)
-        return 0
+        if args.action == "attach":
+            if not args.bead or not args.files:
+                raise SystemExit("ERROR: --bead <bead-id> and at least one file path are required for 'attach'.")
+            attach_files_to_bead(client, args.bd_dir, args.bead, args.files, args.repo)
+            return 0
 
-    if args.action == "pr":
-        if not args.epic or not args.head:
-            raise SystemExit("ERROR: --epic and --head are required for 'pr'.")
-        extra_notes = args.notes or ""
-        if args.notes_file:
-            nf = Path(args.notes_file)
-            if not nf.is_file():
-                raise SystemExit(f"ERROR: --notes-file not found: {args.notes_file}")
-            file_notes = nf.read_text(encoding="utf-8").strip()
-            extra_notes = f"{extra_notes}\n\n{file_notes}".strip() if extra_notes.strip() else file_notes
-        open_epic_pr(client, args.bd_dir, args.epic, args.head, args.base, args.repo, extra_notes or None)
-        return 0
+        if args.action == "pr":
+            if not args.epic or not args.head:
+                raise SystemExit("ERROR: --epic and --head are required for 'pr'.")
+            extra_notes = args.notes or ""
+            if args.notes_file:
+                nf = Path(args.notes_file)
+                if not nf.is_file():
+                    raise SystemExit(f"ERROR: --notes-file not found: {args.notes_file}")
+                file_notes = nf.read_text(encoding="utf-8").strip()
+                extra_notes = f"{extra_notes}\n\n{file_notes}".strip() if extra_notes.strip() else file_notes
+            open_epic_pr(client, args.bd_dir, args.epic, args.head, args.base, args.repo, extra_notes or None)
+            return 0
 
-    if args.action in ("pull", "sync"):
-        if args.repo:
-            sync_pull(client, args.bd_dir, args.repo)
-        else:
-            issues = export_bd_issues(args.bd_dir)
-            by_id = {i["id"]: i for i in issues}
-            repos = sorted({r for i in issues if (r := extract_repo(i, by_id))})
-            if not repos and args.action == "pull":
-                raise SystemExit("ERROR: --repo owner/repo is required when no Repo: entries exist in bd yet.")
-            for repo in repos:
-                sync_pull(client, args.bd_dir, repo)
-    if args.action in ("push", "sync"):
-        sync_push(client, args.bd_dir, args.repo)
+        if args.action in ("pull", "sync"):
+            if args.repo:
+                sync_pull(client, args.bd_dir, client.canonical_repo_name(args.repo))
+            else:
+                repos = discover_repos(client, args.bd_dir, resolve_org(args))
+                if not repos and args.action == "pull":
+                    raise SystemExit("ERROR: --repo owner/repo is required when no repos exist in org or bd yet.")
+                for repo in repos:
+                    sync_pull(client, args.bd_dir, repo)
+        if args.action in ("push", "sync"):
+            sync_push(client, args.bd_dir, args.repo)
+    except ForgejoError as e:
+        print(f"ERROR: Forgejo unreachable ({url}): {e}", file=sys.stderr)
+        return 1
     return 0
 
 
