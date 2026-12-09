@@ -318,15 +318,24 @@ def _scoped_forgejo_push(
     if not shutil.which("forgejo-sync"):
         return {"ran": False, "reason": "not_installed"}
     slug = _clean_repo_slug(repo_slug)
-    if not slug or "/" not in slug:
-        return {"ran": False, "reason": "no_owner_repo_slug"}
-    rc, out, err = runner(["forgejo-sync", "push", "--repo", slug], None)
-    return {
+    scoped_slug = slug if (slug and "/" in slug) else ""
+    cmd = (
+        ["forgejo-sync", "sync", "--repo", scoped_slug]
+        if scoped_slug
+        else ["forgejo-sync", "sync"]
+    )
+    rc, out, err = runner(cmd, None)
+    ok = rc == 0
+    output = (out.strip() or err.strip()) if ok else (err.strip() or out.strip())
+    result: dict[str, Any] = {
         "ran": True,
-        "repo": slug,
-        "ok": rc == 0,
-        "output": (out.strip() or err.strip())[:300],
+        "repo": scoped_slug,
+        "ok": ok,
+        "output": output[:300],
     }
+    if not ok:
+        result["reason"] = "forgejo_unreachable"
+    return result
 
 
 def triage_process_blocker(

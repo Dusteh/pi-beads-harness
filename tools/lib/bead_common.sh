@@ -5,7 +5,12 @@ _bead_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 sync_forgejo() {
   if [[ "${do_sync:-true}" == "true" ]] && command -v forgejo-sync >/dev/null 2>&1; then
-    forgejo-sync push || true
+    local rc=0
+    forgejo-sync sync || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+      echo "ERROR: Forgejo unreachable — forgejo-sync sync failed (exit ${rc})." >&2
+      return "$rc"
+    fi
   fi
 }
 
