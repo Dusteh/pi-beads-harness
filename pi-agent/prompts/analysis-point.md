@@ -24,7 +24,7 @@ Analysis point: `${@:-}`
      - `Manual test (HITL): none`
    - Label it `harness` and `needs-plan`:
      `bd label add <new-id> harness && bd label add <new-id> needs-plan`
-   - Sync to Forgejo so it appears in the `pi-beads-harness` repo:
-     `command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push --repo "${HARNESS_REPO:-${GIT_ORG:-${GIT_USER:-llm_org}}/pi-beads-harness}" || true`
+   - Sync to Forgejo so it appears in the `pi-beads-harness` repo (fail fast and alert the user if Forgejo is unreachable):
+     `if command -v forgejo-sync >/dev/null 2>&1; then forgejo-sync sync --repo "${HARNESS_REPO:-${GIT_ORG:-${GIT_USER:-llm_org}}/pi-beads-harness}"; fi`
 4. **Report concisely & stop:**
    - Summarize: (a) what mismatched (evidence), (b) likely root cause, and (c) the filed harness ticket ID + Forgejo repo (`$HARNESS_REPO`), then stop.

@@ -66,5 +66,5 @@ Audit the last `${1:-2}` completed Pi sessions for this workspace and propose co
    - **What went well** (2–3 bullets)
    - **Bottlenecks / issues found** (max 3, backed by numbers from step 1)
    - **Proposed tweaks** (exact 1-line changes to `~/.pi/agent/AGENTS.md`, `~/.pi/agent/prompts/*.md`, `.pi-lsp.json`, or `docker model configure`)
-   - **Filing harness feedback tickets:** When filing `bd` tickets for harness/tooling issues, ALWAYS set `Repo: ${HARNESS_REPO}` (default `<GIT_ORG>/pi-beads-harness`, i.e. `llm_org/pi-beads-harness`), add label `needs-plan`, and run `forgejo-sync push` so they sync to the `pi-beads-harness` repository in Forgejo.
+   - **Filing harness feedback tickets:** When filing `bd` tickets for harness/tooling issues, ALWAYS set `Repo: ${HARNESS_REPO}` (default `<GIT_ORG>/pi-beads-harness`, i.e. `llm_org/pi-beads-harness`), add label `needs-plan`, and run `forgejo-sync sync` so they sync to the `pi-beads-harness` repository in Forgejo (fail fast and alert the user if Forgejo is unreachable).
    - Ask the user which tweaks to apply and **stop**.

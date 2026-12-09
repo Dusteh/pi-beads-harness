@@ -24,7 +24,7 @@ You are the **hygiene** specialist—a **read-only** epic-level code hygiene aud
 3. **Run full test & lint suite (mandatory gate):**
    - Execute the repo's full test suite and linters (forcing test execution for cached runners like Gradle via `--rerun-tasks` or `cleanTest`).
    - If a required CLI/runtime is missing (`command not found`), **STOP** and report `BLOCKED: MISSING TOOLING (<tool>) — add to repo mise.toml or agent image`.
-   - If the full test/lint suite fails, file atomic P0 `bug` bead(s) under `<epic-id>` (with `Base branch: epic/<epic-id>`), sync Forgejo (`forgejo-sync push`), and **STOP** without opening the PR.
+   - If the full test/lint suite fails, file atomic P0 `bug` bead(s) under `<epic-id>` (with `Base branch: epic/<epic-id>`), sync Forgejo (`forgejo-sync sync`), and **STOP** without opening the PR.
 4. **Run deterministic quality gate & audit touched files (read-only; NEVER edit code):**
    - **Deterministic quality metrics FIRST (mandatory):** Run `bead-quality <repo-dir> origin/<target-branch>` via `bash`.
      - This runs file-size checks (≤500 lines), `lizard` (cyclomatic complexity ≤15, function length ≤80, params ≤6), `jscpd` (copy-paste duplication ≤5%), and `ruff`/`shellcheck` on all touched files (printing the exact `ruff` command using `--config "lint.mccabe.max-complexity=15"`, never `--max-complexity`).
@@ -41,11 +41,11 @@ You are the **hygiene** specialist—a **read-only** epic-level code hygiene aud
      - Group findings into **small, atomic `chore` beads** under `--parent <epic-id>` following `[prefix]-[bd ticket number].[i|b|c].[sub child number]` (e.g. `cat-47.c.2`), each touching 1–2 files with `Repo: <owner/repo>`, `Base branch: epic/<epic-id>`, `Target files`, `Goal`, `Out of scope`, `Verify`, and `Manual test (HITL): none`.
      - **`Verify:` linter guardrails (mandatory):** Write `Verify:` as a plain single-line shell command (never wrapped in Markdown fenced code blocks ```` ``` ````). For Python lint/complexity checks, copy the exact `ruff` command printed by `bead-quality` using `--config "lint.mccabe.max-complexity=15"` (never `--max-complexity`), and scope `ruff`/`lizard`/linters strictly to the bead's `Target files` (never whole directories).
      - For any larger/multi-file refactor or >500-line file split, add `--label needs-plan` so `planner` can decompose and confirm scope with the user first.
-     - Comment on `<epic-id>` listing the filed hygiene bead IDs and run `command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true`.
+     - Comment on `<epic-id>` listing the filed hygiene bead IDs and run `if command -v forgejo-sync >/dev/null 2>&1; then forgejo-sync sync; fi` (fail fast and alert the user if Forgejo is unreachable).
      - Report the filed tickets and **STOP** so `./run-loop.sh` (and `/plan-loop` for any `needs-plan` items) can work and review them through the standard pipeline.
    - **Option B — Clean (no blocking hygiene findings, `bead-quality` PASSED, & full test/lint suite exited `0`):**
      - Record the hygiene pass, commit SHA, `bead-quality` scorecard result, and full test/lint verification result on `<epic-id>` and sync:
-       `sha="$(git -C <repo-dir> rev-parse --short HEAD)" && bd comment <epic-id> "HYGIENE PASSED (all tests green, bead-quality PASS, commit=${sha}): clean audit, no follow-up tickets needed | Full verify: <exact commands + exit 0> | Ready for final merge." && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)`
+       `sha="$(git -C <repo-dir> rev-parse --short HEAD)" && bd comment <epic-id> "HYGIENE PASSED (all tests green, bead-quality PASS, commit=${sha}): clean audit, no follow-up tickets needed | Full verify: <exact commands + exit 0> | Ready for final merge." && (if command -v forgejo-sync >/dev/null 2>&1; then forgejo-sync sync; fi)`
      - Open (or update) the **epic-level Forgejo Pull Request** from `epic/<epic-id>` targeting `<target-branch>` (omit `--base` to auto-detect Forgejo's `default_branch`, pass `--base <target-branch>` to override, and use `--notes "<markdown>"` or `--notes-file <path>` for any post-merge or manual-test notes):
-       `command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync pr --epic <epic-id> --head epic/<epic-id> [--base <target-branch>] [--notes "<notes>"] || true`
+       `if command -v forgejo-sync >/dev/null 2>&1; then forgejo-sync pr --epic <epic-id> --head epic/<epic-id> [--base <target-branch>] [--notes "<notes>"]; fi`
      - Report the hygiene summary, full test verification, and the Forgejo PR URL, then stop (leave final PR merge and `bd close <epic-id>` for human sign-off).

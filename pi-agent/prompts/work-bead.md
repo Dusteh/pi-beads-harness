@@ -5,8 +5,8 @@ argument-hint: "[bead-id]"
 Implement **one** bead using the `bd` workflow and submit it for review. Do not close the bead yourself and do not claim a second bead.
 
 1. **Select, claim, & sync (MANDATORY first tool call):**
-   - If a bead ID was provided (`${1:-}`), run `bd show ${1:-} && bd comments ${1:-} && bd label add ${1:-} in-progress && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)`.
-   - Otherwise, run `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose`, pick the highest-priority ready bead (P0 `bug` beads first), and run `bd show <id> && bd comments <id> && bd label add <id> in-progress && (command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync push || true)`.
+   - If a bead ID was provided (`${1:-}`), run `bd show ${1:-} && bd comments ${1:-} && bd label add ${1:-} in-progress && (if command -v forgejo-sync >/dev/null 2>&1; then forgejo-sync sync; fi)`.
+   - Otherwise, run `bd ready --exclude-type=epic --exclude-label=in-progress,needs-review,needs-hitl,needs-plan,needs-decompose`, pick the highest-priority ready bead (P0 `bug` beads first), and run `bd show <id> && bd comments <id> && bd label add <id> in-progress && (if command -v forgejo-sync >/dev/null 2>&1; then forgejo-sync sync; fi)`.
 2. **Create/checkout working branch `bead/<id>`:**
    - Run `bead-build start <id>` (which automatically creates/syncs `epic/<epic-id>` from `base` for epic beads, or uses `bead/<blocked-id>` for blocking P0 bugs, and checks out `bead/<id>`). Never commit unreviewed work directly to `base` or `epic/*`.
 3. **TDD: Red (failing test first) → Green (minimal implementation in scope):**
