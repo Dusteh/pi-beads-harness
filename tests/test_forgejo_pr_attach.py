@@ -17,8 +17,8 @@ for _p in (str(TOOLS_DIR), str(LIB_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import forgejo_pr_attach
-import forgejo_sync
+import forgejo_pr_attach  # noqa: E402
+import forgejo_sync  # noqa: E402
 
 
 class _FakeClient:
@@ -115,7 +115,9 @@ class TestForgejoPrAttach(unittest.TestCase):
 
         self.assertIn("Opened PR #42 (epic/ep-1 -> main)", buf.getvalue())
         post_calls = [
-            p for m, path, p in client.requests if m == "POST" and path.endswith("/pulls")
+            p
+            for m, path, p in client.requests
+            if m == "POST" and path.endswith("/pulls")
         ]
         self.assertEqual(len(post_calls), 1)
         payload = post_calls[0]
@@ -142,7 +144,9 @@ class TestForgejoPrAttach(unittest.TestCase):
                 "base": {"ref": "base"},
             }
         ]
-        bd_issues = [{"id": "ep-1", "title": "Epic", "description": "Repo: llm_org/demo"}]
+        bd_issues = [
+            {"id": "ep-1", "title": "Epic", "description": "Repo: llm_org/demo"}
+        ]
         buf = io.StringIO()
         opts = forgejo_pr_attach.EpicPrOptions(
             epic_id="ep-1", head_branch="epic/ep-1", base_branch="base"
@@ -234,7 +238,10 @@ class TestForgejoPrAttach(unittest.TestCase):
         self.assertEqual(pushed, ["llm_org/demo"])
         self.assertEqual(client.deleted_assets, [("llm_org/demo", 9, 55)])
         self.assertEqual(len(client.uploaded_assets), 1)
-        self.assertIn("[attach] llm_org/demo#9 (b-1): attached sample.txt", buf.getvalue())
+        self.assertIn(
+            "[attach] llm_org/demo#9 (b-1): attached sample.txt",
+            buf.getvalue(),
+        )
 
     def test_attach_files_error_cases(self) -> None:
         client = _FakeClient()
@@ -249,7 +256,9 @@ class TestForgejoPrAttach(unittest.TestCase):
             )
         self.assertIn("not found in bd", str(ctx.exception))
 
-        bd_issues = [{"id": "b-1", "title": "Bead", "description": "Repo: llm_org/demo"}]
+        bd_issues = [
+            {"id": "b-1", "title": "Bead", "description": "Repo: llm_org/demo"}
+        ]
         client.issues_by_repo["llm_org/demo"] = [
             {"number": 9, "body": "<!-- bd-id: b-1 -->"}
         ]
@@ -271,7 +280,9 @@ class TestForgejoPrAttach(unittest.TestCase):
     def test_main_pr_and_attach_validation_and_dispatch(self) -> None:
         with (
             mock.patch.object(sys, "argv", ["forgejo_sync.py", "attach"]),
-            mock.patch.object(forgejo_sync, "resolve_config", return_value=("http://x", "tok")),
+            mock.patch.object(
+                forgejo_sync, "resolve_config", return_value=("http://x", "tok")
+            ),
             self.assertRaises(SystemExit) as ctx,
         ):
             forgejo_sync.main()
@@ -279,7 +290,9 @@ class TestForgejoPrAttach(unittest.TestCase):
 
         with (
             mock.patch.object(sys, "argv", ["forgejo_sync.py", "pr", "--epic", "e1"]),
-            mock.patch.object(forgejo_sync, "resolve_config", return_value=("http://x", "tok")),
+            mock.patch.object(
+                forgejo_sync, "resolve_config", return_value=("http://x", "tok")
+            ),
             self.assertRaises(SystemExit) as ctx,
         ):
             forgejo_sync.main()
@@ -289,9 +302,20 @@ class TestForgejoPrAttach(unittest.TestCase):
             mock.patch.object(
                 sys,
                 "argv",
-                ["forgejo_sync.py", "pr", "--epic", "e1", "--head", "epic/e1", "--notes-file", "/no/such/file.md"],
+                [
+                    "forgejo_sync.py",
+                    "pr",
+                    "--epic",
+                    "e1",
+                    "--head",
+                    "epic/e1",
+                    "--notes-file",
+                    "/no/such/file.md",
+                ],
             ),
-            mock.patch.object(forgejo_sync, "resolve_config", return_value=("http://x", "tok")),
+            mock.patch.object(
+                forgejo_sync, "resolve_config", return_value=("http://x", "tok")
+            ),
             self.assertRaises(SystemExit) as ctx,
         ):
             forgejo_sync.main()
@@ -317,7 +341,9 @@ class TestForgejoPrAttach(unittest.TestCase):
                         str(nf),
                     ],
                 ),
-                mock.patch.object(forgejo_sync, "resolve_config", return_value=("http://x", "tok")),
+                mock.patch.object(
+                    forgejo_sync, "resolve_config", return_value=("http://x", "tok")
+                ),
                 mock.patch.object(forgejo_sync, "open_epic_pr") as m_pr,
             ):
                 rc = forgejo_sync.main()
@@ -329,7 +355,9 @@ class TestForgejoPrAttach(unittest.TestCase):
         err_buf = io.StringIO()
         with (
             mock.patch.object(sys, "argv", ["forgejo_sync.py", "init-org"]),
-            mock.patch.object(forgejo_sync, "resolve_config", return_value=("http://x", "tok")),
+            mock.patch.object(
+                forgejo_sync, "resolve_config", return_value=("http://x", "tok")
+            ),
             mock.patch.object(forgejo_sync, "resolve_org", return_value="llm_org"),
             mock.patch.object(
                 forgejo_sync.ForgejoClient,
