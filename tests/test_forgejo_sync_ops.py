@@ -17,8 +17,8 @@ for _p in (str(TOOLS_DIR), str(LIB_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import forgejo_sync
-import forgejo_sync_ops
+import forgejo_sync  # noqa: E402
+import forgejo_sync_ops  # noqa: E402
 
 
 class _FakeClient:
