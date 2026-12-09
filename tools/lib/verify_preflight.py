@@ -10,6 +10,8 @@ from typing import Any, Callable
 SECTION_RE = re.compile(r"^\s*(?:[A-Z][A-Za-z0-9 ()/_-]*:|#)")
 TARGET_HEADER_RE = re.compile(r"^\s*Target files:[ \t]*(.*)$", re.IGNORECASE)
 VERIFY_HEADER_RE = re.compile(r"^([ \t]*Verify:[ \t]*)(.*)$")
+FENCE_OPEN_RE = re.compile(r"^\s*```[A-Za-z0-9_+-]*\s*$")
+FENCE_CLOSE_RE = re.compile(r"^\s*```\s*$")
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 MAX_COMPLEXITY_RE = re.compile(
     r"(?<!\S)--max-complexity(?:=([A-Za-z0-9_.-]*)|[ \t]+([0-9]+)|(?=[ \t]+-|[ \t]*$))"
@@ -32,25 +34,52 @@ VALUE_OPTS = frozenset({
 })
 
 
+def _strip_wrapping_backticks(cmd: str) -> str:
+    cmd = cmd.strip()
+    if len(cmd) >= 2 and cmd[0] == "`" and cmd[-1] == "`" and "`" not in cmd[1:-1]:
+        return cmd[1:-1].strip()
+    return cmd
+
+
+def _collect_verify_lines(
+    lines: list[str], start: int, in_fence: bool, parts: list[str]
+) -> bool:
+    for line in lines[start:]:
+        if in_fence:
+            if FENCE_CLOSE_RE.match(line):
+                break
+            parts.append(line.rstrip())
+            continue
+        stripped = line.strip()
+        if not stripped:
+            if parts:
+                break
+            continue
+        if not parts and FENCE_OPEN_RE.match(stripped):
+            in_fence = True
+        elif SECTION_RE.match(line):
+            break
+        else:
+            parts.append(stripped)
+    return in_fence
+
+
 def extract_verify_cmd(desc: str) -> str:
     """Extract the Verify: command string from a bead description."""
     if not desc:
         return ""
-    in_verify = False
-    parts: list[str] = []
-    for line in desc.splitlines():
-        if not in_verify:
-            match = VERIFY_HEADER_RE.match(line)
-            if match:
-                in_verify = True
-                inline = match.group(2).strip()
-                if inline:
-                    parts.append(inline)
+    lines = desc.splitlines()
+    for idx, line in enumerate(lines):
+        match = VERIFY_HEADER_RE.match(line)
+        if not match:
             continue
-        if not line.strip() or SECTION_RE.match(line):
-            break
-        parts.append(line.strip())
-    return " ".join(parts).strip()
+        inline = match.group(2).strip()
+        in_fence = bool(FENCE_OPEN_RE.match(inline))
+        parts = [] if (in_fence or not inline) else [inline]
+        in_fence = _collect_verify_lines(lines, idx + 1, in_fence, parts)
+        cmd = "\n".join(parts).strip() if in_fence else " ".join(parts).strip()
+        return _strip_wrapping_backticks(cmd)
+    return ""
 
 
 def _is_specific_target_file(tok: str, base_dir: str | None) -> bool:
@@ -375,32 +404,50 @@ def _split_line_ending(line: str) -> tuple[str, str]:
     return line, ""
 
 
+def _normalize_indented(body: str, eol: str) -> str:
+    indent_len = len(body) - len(body.lstrip(" \t"))
+    return body[:indent_len] + _normalize_verify_cmd(body[indent_len:]) + eol
+
+
 def normalize_verify_description(desc: str) -> str:
     """Rewrite deprecated Verify: flags without mutating unrelated lines."""
     if not desc:
         return desc
-    in_verify = False
+    in_verify = in_fence = seen_cmd = False
     out: list[str] = []
     for line in desc.splitlines(keepends=True):
         body, eol = _split_line_ending(line)
         if not in_verify:
             match = VERIFY_HEADER_RE.match(body)
-            if match:
-                in_verify = True
-                prefix, rest = match.group(1), match.group(2)
-                if rest.strip():
-                    out.append(prefix + _normalize_verify_cmd(rest) + eol)
-                else:
-                    out.append(line)
-            else:
+            if not match:
                 out.append(line)
-            continue
-        if not body.strip() or SECTION_RE.match(body):
-            in_verify = False
+                continue
+            in_verify = True
+            rest = match.group(2)
+            if FENCE_OPEN_RE.match(rest.strip()):
+                in_fence = seen_cmd = True
+            elif rest.strip():
+                seen_cmd = True
+                line = match.group(1) + _normalize_verify_cmd(rest) + eol
             out.append(line)
             continue
-        indent_len = len(body) - len(body.lstrip(" \t"))
-        out.append(body[:indent_len] + _normalize_verify_cmd(body[indent_len:]) + eol)
+        if in_fence:
+            if FENCE_CLOSE_RE.match(body):
+                in_fence = in_verify = seen_cmd = False
+            else:
+                line = _normalize_indented(body, eol)
+            out.append(line)
+            continue
+        if not body.strip() or SECTION_RE.match(body):
+            if seen_cmd or body.strip():
+                in_verify = seen_cmd = False
+            out.append(line)
+        elif not seen_cmd and FENCE_OPEN_RE.match(body):
+            in_fence = seen_cmd = True
+            out.append(line)
+        else:
+            seen_cmd = True
+            out.append(_normalize_indented(body, eol))
     return "".join(out)
 
 

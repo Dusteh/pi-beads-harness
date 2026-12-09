@@ -36,6 +36,11 @@ VERIFY_PREFLIGHT_RE = re.compile(
     r"|verify_preflight\b)",
     re.IGNORECASE,
 )
+EPIC_MERGE_CONFLICT_RE = re.compile(
+    r"merge\s+conflict\s+syncing\s+\S+\s+into\s+(epic/[A-Za-z0-9_.-]+)",
+    re.IGNORECASE,
+)
+EPIC_BRANCH_RE = re.compile(r"\b(epic/[A-Za-z0-9_.-]+)", re.IGNORECASE)
 HARNESS_CLI_RE = re.compile(
     r"(?:\b(?:bead-build|bead-review|bead-verify|bead-orch|bead-hitl"
     r"|forgejo-sync|bead_common|bead_workspace)\b"
@@ -51,6 +56,7 @@ CATEGORY_META: dict[str, tuple[str, bool, str]] = {
     "protocol_violation": ("bug", True, "Fix protocol violation"),
     "verify_preflight": ("bug", True, "Fix bead-verify preflight failure"),
     "harness_cli_error": ("bug", True, "Fix harness CLI failure"),
+    "epic_merge_conflict": ("chore", False, "Resolve epic merge conflict"),
     "invalid_verify_flags": ("chore", False, "Fix invalid Verify: flags"),
     "missing_tooling": ("chore", False, "Add missing tooling"),
 }
@@ -93,12 +99,22 @@ def normalize_dedup_signature(
     category: str, detail: str, target_repo: str = ""
 ) -> str:
     """Build a deterministic, normalized dedup signature for a process blocker."""
+    norm_cat = NON_ALNUM_RE.sub("_", category.lower()).strip("_") or "unknown"
+    norm_repo = _clean_repo_slug(target_repo).lower()
+    if norm_cat == "epic_merge_conflict":
+        m_epic = EPIC_MERGE_CONFLICT_RE.search(detail or "") or EPIC_BRANCH_RE.search(
+            detail or ""
+        )
+        if m_epic:
+            norm_detail = m_epic.group(1).rstrip(".").lower()[:64] or "generic"
+            if norm_repo:
+                return f"process-triage:{norm_cat}:{norm_repo}:{norm_detail}"
+            return f"process-triage:{norm_cat}:{norm_detail}"
+
     cleaned = BLOCKED_PREFIX_RE.sub("", detail or "").strip()
     cleaned = TMP_WS_RE.sub("ws", cleaned)
     cleaned = BEAD_ID_RE.sub("bead", cleaned)
     norm_detail = NON_ALNUM_RE.sub("-", cleaned.lower()).strip("-")[:64] or "generic"
-    norm_cat = NON_ALNUM_RE.sub("_", category.lower()).strip("_") or "unknown"
-    norm_repo = _clean_repo_slug(target_repo).lower()
     if norm_repo:
         return f"process-triage:{norm_cat}:{norm_repo}:{norm_detail}"
     return f"process-triage:{norm_cat}:{norm_detail}"
@@ -111,6 +127,7 @@ def has_dedup_signature(description: str, signature: str) -> bool:
 
 
 PATTERN_CATEGORIES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("epic_merge_conflict", EPIC_MERGE_CONFLICT_RE),
     ("invalid_verify_flags", INVALID_VERIFY_FLAG_RE),
     ("verify_preflight", VERIFY_PREFLIGHT_RE),
     ("harness_cli_error", HARNESS_CLI_RE),
@@ -140,7 +157,10 @@ def _detect_category(status: str, reason: str) -> tuple[str, str] | None:
         return ("missing_tooling", tool)
 
     for category, pattern in PATTERN_CATEGORIES:
-        if pattern.search(text):
+        match = pattern.search(text)
+        if match:
+            if category == "epic_merge_conflict":
+                return (category, match.group(1).rstrip("."))
             return (category, text)
     return None
 
@@ -159,11 +179,10 @@ def _build_description(
     category: str,
     reason: str,
     signature: str,
-    *,
-    include_base_branch: bool = False,
+    base_branch: str | None = None,
 ) -> str:
     clean_reason = " ".join((reason or "").split())[:300]
-    base_branch_line = "Base branch: base\n" if include_base_branch else ""
+    base_branch_line = f"Base branch: {base_branch}\n" if base_branch else ""
     return (
         f"Repo: {target_repo}\n"
         f"{base_branch_line}"
@@ -201,16 +220,22 @@ def classify_process_blocker(
         if is_harness_defect
         else (cleaned_bead_repo or resolved_harness)
     )
-    labels = HARNESS_LABELS if target_repo == resolved_harness else ()
+    labels = HARNESS_LABELS if is_harness_defect else ()
     signature = normalize_dedup_signature(category, detail_hint, target_repo)
     title = _build_title(title_prefix, detail_hint)
+    if category == "epic_merge_conflict":
+        base_branch = detail_hint
+    elif "harness" in labels:
+        base_branch = "base"
+    else:
+        base_branch = None
     description = _build_description(
         bead_id,
         target_repo,
         category,
         reason,
         signature,
-        include_base_branch="harness" in labels,
+        base_branch=base_branch,
     )
     return ProcessTicketSpec(
         category=category,
