@@ -59,7 +59,8 @@ sync_epic_branch() {
       echo "[bead-build] Merged ${root_ref} into ${epic_branch} to keep epic branch up to date."
     else
       git -C "$repo_dir" merge --abort >/dev/null 2>&1 || true
-      echo "BLOCKED: merge conflict syncing ${root_ref} into ${epic_branch} in ${repo_dir}." >&2
+      start_block_reason="merge conflict syncing ${root_ref} into ${epic_branch} in ${repo_dir}."
+      echo "BLOCKED: ${start_block_reason}" >&2
       return 1
     fi
   fi
@@ -123,13 +124,18 @@ case "$action" in
     id="$1"
     start_ok=0
     start_last_cmd=""
+    start_block_reason=""
     start_cleanup() {
       local rc=$?
       trap - EXIT ERR
       if [[ "$start_ok" != 1 ]]; then
         bead_ws_cleanup build "$id" >/dev/null 2>&1 || true
         bd label remove "$id" in-progress >/dev/null 2>&1 || true
-        bd comment "$id" "BLOCKED: start failed: exit ${rc} at '${start_last_cmd}'" >/dev/null 2>&1 || true
+        if [[ -n "$start_block_reason" ]]; then
+          bd comment "$id" "BLOCKED: ${start_block_reason}" >/dev/null 2>&1 || true
+        else
+          bd comment "$id" "BLOCKED: start failed: exit ${rc} at '${start_last_cmd}'" >/dev/null 2>&1 || true
+        fi
         sync_forgejo
       fi
       exit "$rc"
