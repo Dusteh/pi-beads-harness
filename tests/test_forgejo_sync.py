@@ -1,4 +1,5 @@
-"""Unit tests for org-wide repo discovery, slug canonicalization, and fail-fast errors in tools/forgejo_sync.py."""
+"""Unit tests for org-wide repo discovery, slug canonicalization,
+and fail-fast errors in tools/forgejo_sync.py."""
 
 from __future__ import annotations
 
@@ -48,7 +49,8 @@ class _MockForgejoSyncHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(fail_status, {"message": "injected failure"})
             return
 
-        # Redirect legacy repo metadata requests (e.g. /api/v1/repos/admin_llm/demo -> /api/v1/repos/llm_org/demo)
+        # Redirect legacy repo metadata requests
+        # (e.g. /api/v1/repos/admin_llm/demo -> /api/v1/repos/llm_org/demo)
         redirects: dict[str, str] = self.state.get("redirects", {})
         if path in redirects:
             self.send_response(301)
@@ -90,13 +92,21 @@ class _MockForgejoSyncHandler(http.server.BaseHTTPRequestHandler):
             return
 
         # /api/v1/repos/<owner>/<repo>/issues
-        if len(parts) == 7 and parts[1:4] == ["api", "v1", "repos"] and parts[6] == "issues":
+        if (
+            len(parts) == 7
+            and parts[1:4] == ["api", "v1", "repos"]
+            and parts[6] == "issues"
+        ):
             slug = f"{parts[4]}/{parts[5]}"
             self._send_json(200, self.state["issues"].get(slug, []))
             return
 
         # /api/v1/repos/<owner>/<repo>/labels
-        if len(parts) == 7 and parts[1:4] == ["api", "v1", "repos"] and parts[6] == "labels":
+        if (
+            len(parts) == 7
+            and parts[1:4] == ["api", "v1", "repos"]
+            and parts[6] == "labels"
+        ):
             self._send_json(200, [])
             return
 
@@ -108,13 +118,23 @@ class _MockForgejoSyncHandler(http.server.BaseHTTPRequestHandler):
         self.state["requests"].append(("POST", path, body))
         parts = path.split("/")
 
-        if len(parts) == 7 and parts[1:4] == ["api", "v1", "repos"] and parts[6] == "labels":
+        if (
+            len(parts) == 7
+            and parts[1:4] == ["api", "v1", "repos"]
+            and parts[6] == "labels"
+        ):
             lid = self.state["next_id"]
             self.state["next_id"] += 1
-            self._send_json(201, {"id": lid, "name": body["name"], "color": body["color"]})
+            self._send_json(
+                201, {"id": lid, "name": body["name"], "color": body["color"]}
+            )
             return
 
-        if len(parts) == 7 and parts[1:4] == ["api", "v1", "repos"] and parts[6] == "issues":
+        if (
+            len(parts) == 7
+            and parts[1:4] == ["api", "v1", "repos"]
+            and parts[6] == "issues"
+        ):
             slug = f"{parts[4]}/{parts[5]}"
             num = self.state["next_id"]
             self.state["next_id"] += 1
@@ -144,9 +164,18 @@ class ForgejoSyncDiscoveryTest(unittest.TestCase):
             },
             "repos": {
                 "llm_org/demo": {"full_name": "llm_org/demo", "archived": False},
-                "llm_org/fresh_repo": {"full_name": "llm_org/fresh_repo", "archived": False},
-                "llm_org/archived_repo": {"full_name": "llm_org/archived_repo", "archived": True},
-                "other_org/external": {"full_name": "other_org/external", "archived": False},
+                "llm_org/fresh_repo": {
+                    "full_name": "llm_org/fresh_repo",
+                    "archived": False,
+                },
+                "llm_org/archived_repo": {
+                    "full_name": "llm_org/archived_repo",
+                    "archived": True,
+                },
+                "other_org/external": {
+                    "full_name": "other_org/external",
+                    "archived": False,
+                },
             },
             "redirects": {
                 "/api/v1/repos/admin_llm/demo": "/api/v1/repos/llm_org/demo",
@@ -157,7 +186,9 @@ class ForgejoSyncDiscoveryTest(unittest.TestCase):
             "fail_http_status": None,
         }
         _MockForgejoSyncHandler.state = self.state
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MockForgejoSyncHandler)
+        self.server = http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), _MockForgejoSyncHandler
+        )
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -168,7 +199,9 @@ class ForgejoSyncDiscoveryTest(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
 
-    def test_list_org_repos_excludes_archived_and_discovers_all_non_archived(self) -> None:
+    def test_list_org_repos_excludes_archived_and_discovers_all_non_archived(
+        self,
+    ) -> None:
         repos = self.client.list_org_repos("llm_org")
         names = [r["full_name"] for r in repos]
         self.assertEqual(names, ["llm_org/demo", "llm_org/fresh_repo"])
@@ -193,7 +226,14 @@ class ForgejoSyncDiscoveryTest(unittest.TestCase):
             mock.patch.object(
                 sys,
                 "argv",
-                ["forgejo-sync", "pull", "--url", self.base_url, "--token", "test-token"],
+                [
+                    "forgejo-sync",
+                    "pull",
+                    "--url",
+                    self.base_url,
+                    "--token",
+                    "test-token",
+                ],
             ),
         ):
             rc = forgejo_sync.main()
@@ -214,11 +254,28 @@ class ForgejoSyncDiscoveryTest(unittest.TestCase):
 
     def test_discover_repos_merges_org_and_bd_and_canonicalizes_redirects(self) -> None:
         bd_issues = [
-            {"id": "bd-1", "title": "Legacy", "status": "open", "description": "Repo: admin_llm/demo"},
-            {"id": "bd-2", "title": "Current", "status": "open", "description": "Repo: llm_org/demo"},
-            {"id": "bd-3", "title": "External", "status": "open", "description": "Repo: other_org/external"},
+            {
+                "id": "bd-1",
+                "title": "Legacy",
+                "status": "open",
+                "description": "Repo: admin_llm/demo",
+            },
+            {
+                "id": "bd-2",
+                "title": "Current",
+                "status": "open",
+                "description": "Repo: llm_org/demo",
+            },
+            {
+                "id": "bd-3",
+                "title": "External",
+                "status": "open",
+                "description": "Repo: other_org/external",
+            },
         ]
-        with mock.patch.object(forgejo_sync, "export_bd_issues", return_value=bd_issues):
+        with mock.patch.object(
+            forgejo_sync, "export_bd_issues", return_value=bd_issues
+        ):
             repos = forgejo_sync.discover_repos(self.client, None, "llm_org")
 
         self.assertEqual(
@@ -251,7 +308,14 @@ class ForgejoSyncDiscoveryTest(unittest.TestCase):
             mock.patch.object(
                 sys,
                 "argv",
-                ["forgejo-sync", "sync", "--url", self.base_url, "--token", "test-token"],
+                [
+                    "forgejo-sync",
+                    "sync",
+                    "--url",
+                    self.base_url,
+                    "--token",
+                    "test-token",
+                ],
             ),
         ):
             rc = forgejo_sync.main()
