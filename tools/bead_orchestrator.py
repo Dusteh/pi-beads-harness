@@ -2,7 +2,7 @@
 """Deterministic orchestrator control plane for pi-beads-harness.
 
 Replaces ad-hoc LLM bash polling with a single state-machine CLI:
-  bead-orch next [--bead <id>] [--work-dir <dir>] [--skip-hygiene]
+  bead-orch next [--bead <id>] [--epic <id>] [--repo <owner/repo>] [--work-dir <dir>] [--skip-hygiene]
   bead-orch post-build <id> [--no-sync]
   bead-orch post-review <id> [--no-sync]
   bead-orch report
@@ -19,6 +19,12 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+_LIB_DIR = str(Path(__file__).resolve().parent / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+
+import orch_scope
 
 REPO_RE = re.compile(r"^Repo:\s*([A-Za-z0-9_.:/@-]+)", re.MULTILINE)
 BASE_BRANCH_RE = re.compile(r"^Base branch:\s*([A-Za-z0-9_./-]+)", re.MULTILINE)
@@ -144,13 +150,6 @@ def scoped_forgejo_push(repo_slug: str, no_sync: bool) -> dict[str, Any]:
     }
 
 
-def _is_epic_child(issue: dict[str, Any], epic_id: str) -> bool:
-    iid = str(issue.get("id") or "")
-    if iid == epic_id or str(issue.get("issue_type") or "").lower() == "epic":
-        return False
-    return str(issue.get("parent") or "") == epic_id or iid.startswith(f"{epic_id}.")
-
-
 def _resolve_epic_repo(epic: dict[str, Any], children: list[dict[str, Any]]) -> str:
     for item in (epic, *children):
         repo = extract_repo(str(item.get("description") or ""))
@@ -159,7 +158,9 @@ def _resolve_epic_repo(epic: dict[str, Any], children: list[dict[str, Any]]) -> 
     return ""
 
 
-def find_hygiene_ready_epic() -> dict[str, Any] | None:
+def find_hygiene_ready_epic(
+    epic_id: str | None = None, repo: str | None = None
+) -> dict[str, Any] | None:
     epics = sort_by_priority(bd_json(["list", "--type", "epic", "--status", "open"]))
     if not epics:
         return None
@@ -168,16 +169,18 @@ def find_hygiene_ready_epic() -> dict[str, Any] | None:
         eid = str(epic.get("id") or "")
         if not eid:
             continue
-        children = [it for it in all_issues if _is_epic_child(it, eid)]
+        children = [it for it in all_issues if orch_scope.matches_epic(it, eid)]
         if children and all(
             str(ch.get("status") or "").lower() == "closed" for ch in children
         ):
-            repo = _resolve_epic_repo(epic, children)
-            return {
+            epic_repo = _resolve_epic_repo(epic, children)
+            entry = {
                 "epic_id": eid, "title": str(epic.get("title") or ""),
-                "repo": repo, "local_dir": repo_local_dir(repo),
+                "repo": epic_repo, "local_dir": repo_local_dir(epic_repo),
                 "closed_children": len(children),
             }
+            if orch_scope.epic_matches_scope(entry, epic_id=epic_id, repo=repo):
+                return entry
     return None
 
 
@@ -206,19 +209,26 @@ def make_dispatch_prompt(action: str, bead_id: str, repo: str, local_dir: str) -
     )
 
 
-def pick_next_bead(explicit_bead: str | None) -> tuple[str, str, dict[str, Any]] | None:
+def pick_next_bead(
+    explicit_bead: str | None, epic_id: str | None = None, repo: str | None = None,
+) -> tuple[str, str, dict[str, Any]] | None:
     if explicit_bead:
         issue = get_issue(explicit_bead)
         labels = set(issue.get("labels") or [])
         return ("review" if "needs-review" in labels else "build", "explicit", issue)
 
-    bugs = sort_by_priority(
+    def scoped(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return sort_by_priority(
+            orch_scope.filter_candidates(items, epic_id, repo, extract_repo)
+        )
+
+    bugs = scoped(
         bd_json(["ready", "--type", "bug", f"--exclude-label={EXCLUDE_UNBUILT}"])
     )
     if bugs:
         return ("build", "bug", bugs[0])
 
-    reviews = sort_by_priority(bd_json(["ready", "--label", "needs-review"]))
+    reviews = scoped(bd_json(["ready", "--label", "needs-review"]))
     if reviews:
         cand = reviews[0]
         cid = str(cand.get("id") or "")
@@ -228,7 +238,7 @@ def pick_next_bead(explicit_bead: str | None) -> tuple[str, str, dict[str, Any]]
             return ("build", "bug_stale_review_stripped", cand)
         return ("review", "needs-review", cand)
 
-    tasks = sort_by_priority(
+    tasks = scoped(
         bd_json(["ready", "--type", "task", f"--exclude-label={EXCLUDE_TASKS}"])
     )
     if tasks:
@@ -242,8 +252,9 @@ def pick_next_bead(explicit_bead: str | None) -> tuple[str, str, dict[str, Any]]
     merged = {
         str(it["id"]): it for it in (*chores_by_type, *chores_by_label) if it.get("id")
     }
-    if merged:
-        return ("build", "chore", sort_by_priority(list(merged.values()))[0])
+    chores = scoped(list(merged.values()))
+    if chores:
+        return ("build", "chore", chores[0])
     return None
 
 
@@ -255,9 +266,10 @@ def _open_labeled(label: str) -> list[dict[str, Any]]:
 
 
 def _drained_action(
-    skip_hygiene: bool, needs_hitl: list[dict[str, Any]]
+    skip_hygiene: bool, needs_hitl: list[dict[str, Any]],
+    epic_id: str | None = None, repo: str | None = None,
 ) -> dict[str, Any]:
-    epic = None if skip_hygiene else find_hygiene_ready_epic()
+    epic = None if skip_hygiene else find_hygiene_ready_epic(epic_id, repo)
     if not epic:
         return {"action": "stop", "reason": "queue_drained", "needs_hitl": needs_hitl}
     return {
@@ -272,7 +284,11 @@ def _drained_action(
 
 
 def cmd_next(args: argparse.Namespace) -> dict[str, Any]:
-    in_progress = _open_labeled("in-progress")
+    epic_id = getattr(args, "epic", None)
+    repo_scope = getattr(args, "repo", None)
+    in_progress = orch_scope.filter_candidates(
+        _open_labeled("in-progress"), epic_id, repo_scope, extract_repo
+    )
     needs_hitl = [
         {"id": it.get("id"), "title": it.get("title")}
         for it in _open_labeled("needs-hitl")
@@ -280,17 +296,15 @@ def cmd_next(args: argparse.Namespace) -> dict[str, Any]:
     if in_progress:
         orphans = [{"id": x.get("id"), "title": x.get("title")} for x in in_progress]
         return {
-            "action": "stop",
-            "reason": "orphaned_in_progress",
-            "bead_id": in_progress[0].get("id"),
-            "orphans": orphans,
+            "action": "stop", "reason": "orphaned_in_progress",
+            "bead_id": in_progress[0].get("id"), "orphans": orphans,
             "needs_hitl": needs_hitl,
             "hint": "Stop and ask user how to recover (e.g. bead-reset-retry <id>).",
         }
 
-    picked = pick_next_bead(args.bead)
+    picked = pick_next_bead(args.bead, epic_id=epic_id, repo=repo_scope)
     if picked is None:
-        return _drained_action(args.skip_hygiene, needs_hitl)
+        return _drained_action(args.skip_hygiene, needs_hitl, epic_id, repo_scope)
 
     action, queue, issue = picked
     bead_id = str(issue.get("id") or "")
@@ -433,17 +447,14 @@ def main(argv: list[str] | None = None) -> int:
         "next", help="Run pre-flight checks and pick the next deterministic action"
     )
     p_next.add_argument("--bead", default=None, help="Optional explicit bead ID")
+    p_next.add_argument("--epic", default=None, help="Optional epic ID scope filter")
+    p_next.add_argument("--repo", default=None, help="Optional owner/repo scope filter")
     p_next.add_argument(
-        "--work-dir",
-        default=os.getcwd(),
-        help=(
-            "Optional workspace root (no persistent clones required; "
-            "only checks legacy checkouts if present)"
-        ),
+        "--work-dir", default=os.getcwd(),
+        help="Optional workspace root (only checks legacy checkouts if present)",
     )
     p_next.add_argument(
-        "--skip-hygiene",
-        action="store_true",
+        "--skip-hygiene", action="store_true",
         help="Do not suggest epic hygiene when queues drain",
     )
 
