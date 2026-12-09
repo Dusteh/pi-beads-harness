@@ -277,7 +277,9 @@ def cmd_post_build(args: argparse.Namespace) -> dict[str, Any]:
         "Builder did not swap in-progress -> needs-review "
         "(and filed no BLOCKED comment)."
     )
-    triage, triage_sync = _triage_fields(args.bead_id, repo, status, reason, args.no_sync)
+    triage, triage_sync = _triage_fields(
+        args.bead_id, repo, status, reason, args.no_sync
+    )
     out_labels = sorted(
         labels - {"in-progress"} if triage["in_progress_cleared"] else labels
     )
@@ -397,8 +399,12 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name, help=msg)
         p.add_argument("bead_id")
         p.add_argument("--no-sync", action="store_true")
-    p_report = sub.add_parser("report", help="Emit deterministic final-report summary JSON")
-    p_report.add_argument("--repo", default=None, help="Optional owner/repo scope filter")
+    p_report = sub.add_parser(
+        "report", help="Emit deterministic final-report summary JSON"
+    )
+    p_report.add_argument(
+        "--repo", default=None, help="Optional owner/repo scope filter"
+    )
     p_report.add_argument(
         "--no-sync", action="store_true", help="Skip bidirectional Forgejo sync"
     )
