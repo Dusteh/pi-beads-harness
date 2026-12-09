@@ -257,6 +257,106 @@ class TestPostBuildTriage(unittest.TestCase):
         self.assertFalse(res["auto_blocked_bead"])
         self.assertIn("triage_error", res)
 
+    def test_epic_merge_conflict_files_p0_chore_and_dedupes_same_epic(self) -> None:
+        conflict_msg = (
+            "BLOCKED: merge conflict syncing origin/base into epic/gm-vu5"
+        )
+        fake = FakeTriageBdState(
+            [
+                {
+                    "id": "gm-vu5.i.1",
+                    "title": "First epic bead",
+                    "status": "open",
+                    "issue_type": "task",
+                    "priority": 1,
+                    "labels": ["in-progress"],
+                    "description": "Repo: llm_org/demo",
+                },
+                {
+                    "id": "gm-vu5.i.2",
+                    "title": "Second epic bead",
+                    "status": "open",
+                    "issue_type": "task",
+                    "priority": 1,
+                    "labels": ["in-progress"],
+                    "description": "Repo: llm_org/demo",
+                },
+            ],
+            comments={
+                "gm-vu5.i.1": [{"text": conflict_msg}],
+                "gm-vu5.i.2": [{"text": conflict_msg}],
+            },
+        )
+
+        rc1, res1 = _run_cli(fake, ["post-build", "gm-vu5.i.1", "--no-sync"])
+        self.assertEqual(rc1, 0)
+        self.assertEqual(res1["status"], "blocked")
+        self.assertEqual(res1["next_action"], "stop")
+        self.assertEqual(res1["filed_ticket_id"], "gm-p0-1")
+        self.assertEqual(res1["filed_ticket_priority"], 0)
+        self.assertEqual(res1["filed_ticket_repo"], "llm_org/demo")
+        self.assertTrue(res1["auto_blocked_bead"])
+        self.assertTrue(res1["in_progress_cleared"])
+        self.assertNotIn("in-progress", fake.issues["gm-vu5.i.1"]["labels"])
+        self.assertIn(("gm-vu5.i.1", "gm-p0-1"), fake.deps)
+
+        created = fake.issues["gm-p0-1"]
+        self.assertEqual(created["issue_type"], "chore")
+        self.assertEqual(created["priority"], 0)
+        self.assertEqual(created["labels"], [])
+        self.assertIn("Repo: llm_org/demo", created["description"])
+        self.assertIn("Base branch: epic/gm-vu5", created["description"])
+
+        rc2, res2 = _run_cli(fake, ["post-build", "gm-vu5.i.2", "--no-sync"])
+        self.assertEqual(rc2, 0)
+        self.assertEqual(res2["status"], "blocked")
+        self.assertEqual(res2["filed_ticket_id"], "gm-p0-1")
+        self.assertEqual(res2["filed_ticket_priority"], 0)
+        self.assertEqual(res2["filed_ticket_repo"], "llm_org/demo")
+        self.assertTrue(res2["auto_blocked_bead"])
+        self.assertTrue(res2["in_progress_cleared"])
+        self.assertNotIn("in-progress", fake.issues["gm-vu5.i.2"]["labels"])
+        self.assertIn(("gm-vu5.i.2", "gm-p0-1"), fake.deps)
+
+        create_calls = [c for c in fake.calls if c[:2] == ["bd", "create"]]
+        self.assertEqual(len(create_calls), 1)
+        self.assertNotIn("gm-p0-2", fake.issues)
+
+    def test_non_epic_merge_conflict_does_not_file_ticket(self) -> None:
+        fake = FakeTriageBdState(
+            [
+                {
+                    "id": "gm-vu5.i.3",
+                    "title": "Unrelated merge conflict",
+                    "status": "open",
+                    "issue_type": "task",
+                    "priority": 1,
+                    "labels": ["in-progress"],
+                    "description": "Repo: llm_org/demo",
+                }
+            ],
+            comments={
+                "gm-vu5.i.3": [
+                    {
+                        "text": (
+                            "BLOCKED: merge conflict syncing origin/base "
+                            "into feature/foo"
+                        )
+                    }
+                ]
+            },
+        )
+        rc, res = _run_cli(fake, ["post-build", "gm-vu5.i.3", "--no-sync"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(res["status"], "blocked")
+        self.assertIsNone(res["filed_ticket_id"])
+        self.assertIsNone(res["filed_ticket_priority"])
+        self.assertIsNone(res["filed_ticket_repo"])
+        self.assertFalse(res["auto_blocked_bead"])
+        self.assertFalse(res["in_progress_cleared"])
+        self.assertEqual(fake.deps, [])
+        self.assertEqual([c for c in fake.calls if c[:2] == ["bd", "create"]], [])
+
 
 class TestP0Preemption(unittest.TestCase):
     def test_p0_chore_preempts_p1_bug_review_task_and_chore(self) -> None:
