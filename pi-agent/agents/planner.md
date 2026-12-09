@@ -26,7 +26,7 @@ Follow this 4-stage planning loop strictly:
      - `Target files:` `<exact paths + line/function hints>`
      - `Goal:` `<1-3 crisp bullets>`
      - `Out of scope:` `<explicit boundaries>`
-     - `Verify:` `<exact command that exits 0 — MUST include the repo's full test suite plus linter on Target files, never linter-only; for cached runners like Gradle include --rerun-tasks or cleanTest>`
+     - `Verify:` `<exact command that exits 0 — MUST include the repo's full test suite plus linter scoped strictly to the bead's Target files (never whole directories, never linter-only); for Python ruff complexity checks, copy the exact ruff command printed by bead-quality using --config "lint.mccabe.max-complexity=15" (never --max-complexity); for cached runners like Gradle include --rerun-tasks or cleanTest>`
      - **HITL beads:** the `Goal:` must name the expected-output fixture (captured verbatim from the real output format) and the `--actual-cmd` print-actual command that `bead-build submit --expected <fixture> --actual-cmd "<cmd>"` will check.
      - `Manual test (HITL):` `<none, or concise HITL acceptance criteria (what must be verified, PASS/FAIL conditions, and required inputs/fixtures) — NOT final human work instructions; NEVER ask the human to create sample files/spreadsheets/test data by hand; if inputs or setup are needed, include generating/committing the ready-to-use test fixture(s) or a 1-command testing utility in Target files & Goal so reviewer can attach them to the Forgejo issue>`
    - **HITL bead rules (MANDATORY whenever any child has `Manual test (HITL)` ≠ `none`):**

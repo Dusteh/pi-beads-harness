@@ -132,5 +132,68 @@ class BeadQualityTestFileLizardTest(unittest.TestCase):
         self.assertEqual(r2.returncode, 1, r2.stdout + r2.stderr)
 
 
+class BeadQualityRuffOutputTest(unittest.TestCase):
+    def make_repo(self, files):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = tmp.name
+        git(repo, "init", "-q")
+        git(repo, "config", "user.email", "t@example.com")
+        git(repo, "config", "user.name", "t")
+        for rel, content in files.items():
+            path = os.path.join(repo, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write(content)
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", "init")
+        return repo
+
+    def run_all(self, repo, **env):
+        return subprocess.run(
+            ["bash", SCRIPT, "--all", repo],
+            capture_output=True,
+            text=True,
+            env={**os.environ, **env},
+        )
+
+    def test_gate_4a_prints_runnable_ruff_cmd_with_relative_paths(self):
+        repo = self.make_repo(
+            {
+                "pkg/alpha.py": "def ok():\n    return 1\n",
+                "src/beta.py": "def ok2():\n    return 2\n",
+            }
+        )
+        r = self.run_all(repo, QUALITY_MAX_CCN="12")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        expected_cmd = (
+            'ruff check --select E,F,W,C901 '
+            '--config "lint.mccabe.max-complexity=12" '
+            "pkg/alpha.py src/beta.py"
+        )
+        self.assertIn(expected_cmd, r.stdout)
+        self.assertNotIn("--max-complexity", r.stdout)
+        self.assertNotIn("(max-complexity=", r.stdout)
+        cmd_lines = [
+            line for line in r.stdout.splitlines() if "ruff check " in line
+        ]
+        self.assertEqual(len(cmd_lines), 1, r.stdout)
+        self.assertNotIn(repo, cmd_lines[0])
+
+    def test_gate_4a_failure_still_prints_runnable_ruff_cmd(self):
+        repo = self.make_repo({"src/bad.py": "import os\n"})
+        r = self.run_all(repo)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        expected_cmd = (
+            'ruff check --select E,F,W,C901 '
+            '--config "lint.mccabe.max-complexity=15" '
+            "src/bad.py"
+        )
+        self.assertIn(expected_cmd, r.stdout)
+        self.assertIn("FAIL: ruff reported lint/complexity issue(s)", r.stdout)
+        self.assertNotIn("--max-complexity", r.stdout)
+        self.assertNotIn("(max-complexity=", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
