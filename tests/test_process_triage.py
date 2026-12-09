@@ -164,7 +164,7 @@ class ClassifyProcessBlockerTest(unittest.TestCase):
         self.assertEqual(spec1.labels, ("harness", "needs-plan"))
         self.assertEqual(spec1.signature, spec2.signature)
 
-    def test_project_defect_on_harness_repo_gets_harness_labels(self) -> None:
+    def test_non_harness_defect_on_harness_repo_omits_harness_labels(self) -> None:
         spec = process_triage.classify_process_blocker(
             bead_id="gm-5",
             repo="llm_org/pi-beads-harness",
@@ -175,7 +175,120 @@ class ClassifyProcessBlockerTest(unittest.TestCase):
         self.assertIsNotNone(spec)
         assert spec is not None
         self.assertEqual(spec.target_repo, "llm_org/pi-beads-harness")
-        self.assertEqual(spec.labels, ("harness", "needs-plan"))
+        self.assertFalse(spec.is_harness_defect)
+        self.assertEqual(spec.labels, ())
+
+    def test_epic_merge_conflict_classification_ahead_of_harness_cli_error(
+        self,
+    ) -> None:
+        spec = process_triage.classify_process_blocker(
+            bead_id="gm-s5a.1",
+            repo="admin_llm/style_framework",
+            status="blocked",
+            reason=(
+                "BLOCKED: start failed: bead-build: merge conflict syncing "
+                "origin/base into epic/gm-s5a in /tmp/bead-ws-build-gm-s5a.1-abc/repo."
+            ),
+            harness_repo="llm_org/pi-beads-harness",
+        )
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertEqual(spec.category, "epic_merge_conflict")
+        self.assertEqual(spec.issue_type, "chore")
+        self.assertEqual(spec.priority, 0)
+        self.assertFalse(spec.is_harness_defect)
+        self.assertEqual(spec.target_repo, "admin_llm/style_framework")
+        self.assertEqual(spec.labels, ())
+        self.assertEqual(spec.title, "Resolve epic merge conflict: epic/gm-s5a")
+        self.assertIn("Base branch: epic/gm-s5a", spec.description)
+        self.assertIn("epic/gm-s5a", spec.signature)
+
+    def test_epic_merge_conflict_per_epic_dedup_separation(self) -> None:
+        spec1 = process_triage.classify_process_blocker(
+            bead_id="gm-s5a.1",
+            repo="admin_llm/style_framework",
+            status="blocked",
+            reason="BLOCKED: merge conflict syncing origin/base into epic/gm-s5a",
+            harness_repo="llm_org/pi-beads-harness",
+        )
+        spec2 = process_triage.classify_process_blocker(
+            bead_id="gm-vu5.1",
+            repo="admin_llm/style_framework",
+            status="blocked",
+            reason="BLOCKED: merge conflict syncing origin/base into epic/gm-vu5",
+            harness_repo="llm_org/pi-beads-harness",
+        )
+        self.assertIsNotNone(spec1)
+        self.assertIsNotNone(spec2)
+        assert spec1 is not None and spec2 is not None
+        self.assertNotEqual(spec1.signature, spec2.signature)
+        self.assertIn("epic/gm-s5a", spec1.signature)
+        self.assertIn("epic/gm-vu5", spec2.signature)
+
+    def test_epic_merge_conflict_same_epic_deduplication(self) -> None:
+        spec1 = process_triage.classify_process_blocker(
+            bead_id="gm-s5a.1",
+            repo="admin_llm/style_framework",
+            status="blocked",
+            reason=(
+                "BLOCKED: start failed: merge conflict syncing origin/base "
+                "into epic/gm-s5a in /tmp/bead-ws-build-gm-s5a.1-aaa/repo."
+            ),
+            harness_repo="llm_org/pi-beads-harness",
+        )
+        spec2 = process_triage.classify_process_blocker(
+            bead_id="gm-s5a.2",
+            repo="admin_llm/style_framework",
+            status="blocked",
+            reason=(
+                "BLOCKED: start failed: merge conflict syncing origin/main "
+                "into epic/gm-s5a in /tmp/bead-ws-build-gm-s5a.2-zzz/repo."
+            ),
+            harness_repo="llm_org/pi-beads-harness",
+        )
+        self.assertIsNotNone(spec1)
+        self.assertIsNotNone(spec2)
+        assert spec1 is not None and spec2 is not None
+        self.assertEqual(spec1.signature, spec2.signature)
+        self.assertEqual(
+            process_triage.normalize_dedup_signature(
+                "epic_merge_conflict",
+                "BLOCKED: merge conflict syncing origin/base into epic/gm-s5a.",
+                "admin_llm/style_framework",
+            ),
+            spec1.signature,
+        )
+
+    def test_epic_merge_conflict_on_harness_repo_omits_harness_labels(self) -> None:
+        spec = process_triage.classify_process_blocker(
+            bead_id="gm-hd2.i.1",
+            repo="llm_org/pi-beads-harness",
+            status="blocked",
+            reason=(
+                "BLOCKED: start failed: merge conflict syncing origin/base "
+                "into epic/gm-hd2."
+            ),
+            harness_repo="llm_org/pi-beads-harness",
+        )
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertEqual(spec.category, "epic_merge_conflict")
+        self.assertEqual(spec.issue_type, "chore")
+        self.assertFalse(spec.is_harness_defect)
+        self.assertEqual(spec.target_repo, "llm_org/pi-beads-harness")
+        self.assertEqual(spec.labels, ())
+        self.assertIn("Base branch: epic/gm-hd2", spec.description)
+
+    def test_non_epic_merge_conflict_does_not_match_epic_merge_conflict(self) -> None:
+        self.assertIsNone(
+            process_triage.classify_process_blocker(
+                bead_id="sf-32",
+                repo="admin_llm/style_framework",
+                status="blocked",
+                reason="BLOCKED: merge conflict syncing origin/base into base",
+                harness_repo="llm_org/pi-beads-harness",
+            )
+        )
 
     def test_non_process_blocker_returns_none(self) -> None:
         self.assertIsNone(
