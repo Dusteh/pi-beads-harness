@@ -28,7 +28,8 @@ FORBIDDEN_SUPPRESSION_RE = re.compile(r"\bforgejo-sync\b[^\n]*\|\|\s*true\b")
 REQUIRED_SYNC_RE = re.compile(r"\bforgejo-sync\s+sync\b")
 STOP_AND_ALERT_RE = re.compile(
     r"forgejo_unreachable[^\n]*(?:stop|alert|user|unreachable)"
-    r"|(?:stop|alert)[^\n]*(?:user|human)[^\n]*forgejo[^\n]*(?:unreachable|cannot be reached)",
+    r"|(?:stop|alert)[^\n]*(?:user|human)[^\n]*forgejo"
+    r"[^\n]*(?:unreachable|cannot be reached)",
     re.IGNORECASE,
 )
 
@@ -71,7 +72,8 @@ class TestForgejoSyncPromptValidators(unittest.TestCase):
     def test_rejects_error_suppression_with_or_true(self) -> None:
         with self.assertRaisesRegex(ValueError, r"\|\| true"):
             validate_forgejo_sync_prompt(
-                "Run `command -v forgejo-sync >/dev/null && forgejo-sync sync || true`.",
+                "Run `command -v forgejo-sync >/dev/null"
+                " && forgejo-sync sync || true`.",
                 name="sample.md",
             )
 
