@@ -24,18 +24,22 @@ class FakeTriageBdState:
         issues: list[dict],
         comments: dict[str, list[dict]] | None = None,
         fail_create: bool = False,
+        sync_result: tuple[int, str, str] | None = None,
     ) -> None:
         self.issues: dict[str, dict] = {it["id"]: dict(it) for it in issues}
         self.comments: dict[str, list[dict]] = comments or {}
         self.deps: list[tuple[str, str]] = []
         self.calls: list[list[str]] = []
         self.fail_create = fail_create
+        self.sync_result = sync_result
         self._next_id = 1
 
     def run_cmd(self, cmd: list[str], cwd: str | None = None) -> tuple[int, str, str]:
         self.calls.append(list(cmd))
         if cmd[0] == "forgejo-sync":
-            return (0, f"[push] {cmd[-1]}: ok", "")
+            if self.sync_result is not None:
+                return self.sync_result
+            return (0, f"[sync] {cmd[-1]}: ok", "")
         if cmd[0] == "git":
             return (0, "", "")
         if cmd[0] != "bd":
@@ -356,6 +360,35 @@ class TestPostBuildTriage(unittest.TestCase):
         self.assertFalse(res["in_progress_cleared"])
         self.assertEqual(fake.deps, [])
         self.assertEqual([c for c in fake.calls if c[:2] == ["bd", "create"]], [])
+
+    def test_post_build_triage_stops_on_forgejo_unreachable(self) -> None:
+        fake = FakeTriageBdState(
+            [
+                {
+                    "id": "gm-vu5.i.4",
+                    "title": "Tooling blocked",
+                    "status": "open",
+                    "issue_type": "task",
+                    "priority": 2,
+                    "labels": ["in-progress"],
+                    "description": "Repo: llm_org/demo",
+                }
+            ],
+            comments={
+                "gm-vu5.i.4": [
+                    {"text": "BLOCKED: MISSING TOOLING (blender) — add to mise.toml"}
+                ]
+            },
+            sync_result=(1, "", "ERROR: Forgejo unreachable"),
+        )
+        with mock.patch("shutil.which", return_value="/usr/local/bin/forgejo-sync"):
+            rc, res = _run_cli(fake, ["post-build", "gm-vu5.i.4"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(res["action"], "stop")
+        self.assertEqual(res["status"], "error")
+        self.assertEqual(res["reason"], "forgejo_unreachable")
+        self.assertIn("Forgejo unreachable", res["error"])
+        self.assertEqual(res["filed_ticket_id"], "gm-p0-1")
 
 
 if __name__ == "__main__":
