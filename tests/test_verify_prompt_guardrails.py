@@ -27,6 +27,10 @@ FORBID_WHOLE_DIRS_RE = re.compile(
     r"(?:never|do\s+not)[^\n]*whole\s+director(?:y|ies)",
     re.IGNORECASE,
 )
+FORBID_FENCED_VERIFY_RE = re.compile(
+    r"(?:never|do\s+not|avoid|forbidden)[^\n]*(?:markdown\s+)?fenced\s+code\s+blocks?",
+    re.IGNORECASE,
+)
 
 
 def validate_verify_prompt_guardrails(text: str, *, prompt_name: str) -> None:
@@ -59,6 +63,12 @@ def validate_verify_prompt_guardrails(text: str, *, prompt_name: str) -> None:
             f"{prompt_name}: missing prohibition against linting whole directories"
         )
 
+    if not FORBID_FENCED_VERIFY_RE.search(text):
+        raise ValueError(
+            f"{prompt_name}: missing prohibition against Markdown fenced code blocks "
+            "in Verify:"
+        )
+
 
 class TestVerifyPromptGuardrailValidator(unittest.TestCase):
     """Negative and edge-case tests for validate_verify_prompt_guardrails."""
@@ -67,7 +77,8 @@ class TestVerifyPromptGuardrailValidator(unittest.TestCase):
         'For Python complexity checks in `Verify:`, copy the exact `ruff` command '
         'printed by `bead-quality` using `--config "lint.mccabe.max-complexity=15"` '
         "(never `--max-complexity`). Scope `ruff`/`lizard`/linters strictly to "
-        "`Target files` (never whole directories)."
+        "`Target files` (never whole directories). Write `Verify:` as a plain shell "
+        "command (never wrapped in Markdown fenced code blocks)."
     )
 
     def test_valid_sample_passes(self) -> None:
@@ -102,6 +113,13 @@ class TestVerifyPromptGuardrailValidator(unittest.TestCase):
     def test_missing_whole_directory_prohibition_fails(self) -> None:
         bad = self.VALID_SAMPLE.replace("(never whole directories)", "")
         with self.assertRaisesRegex(ValueError, "whole directories"):
+            validate_verify_prompt_guardrails(bad, prompt_name="sample.md")
+
+    def test_missing_fenced_code_block_prohibition_fails(self) -> None:
+        bad = self.VALID_SAMPLE.replace(
+            "(never wrapped in Markdown fenced code blocks)", ""
+        )
+        with self.assertRaisesRegex(ValueError, "fenced code blocks"):
             validate_verify_prompt_guardrails(bad, prompt_name="sample.md")
 
 

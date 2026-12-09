@@ -149,23 +149,39 @@ if [[ -z "$id" ]]; then
   exit 2
 fi
 
+if [[ ! -f "${_verify_preflight_lib}/verify_preflight.py" ]]; then
+  echo "ERROR: verify_preflight.py not found under '${_verify_preflight_lib}'." >&2
+  exit 2
+fi
+
 bd_json="$(bd show "$id" --json 2>/dev/null || true)"
-meta="$(python3 -c '
-import json, re, sys
-s = sys.stdin.read()
+verify_cmd=""
+repo_spec=""
+{
+  IFS= read -r -d '' verify_cmd || true
+  IFS= read -r -d '' repo_spec || true
+} < <(python3 - "${_verify_preflight_lib}" 3<<< "$bd_json" <<'PY'
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import verify_preflight
+
+with os.fdopen(3, "r", encoding="utf-8") as fh:
+    s = fh.read()
 i = s.find("[")
 if i == -1:
     sys.exit(0)
 items = json.loads(s[i:])
 desc = (items[0].get("description") or "") if items else ""
-mv = re.search(r"^Verify:\s*(.+)$", desc, re.MULTILINE)
+verify_cmd = verify_preflight.extract_verify_cmd(desc)
 mr = re.search(r"^Repo:\s*([A-Za-z0-9_.:/@-]+)", desc, re.MULTILINE)
-print(mv.group(1).strip() if mv else "")
-print(mr.group(1).rstrip("/") if mr else "")
-' <<< "$bd_json")"
-
-verify_cmd="$(sed -n '1p' <<< "$meta")"
-repo_spec="$(sed -n '2p' <<< "$meta")"
+repo_spec = mr.group(1).rstrip("/") if mr else ""
+sys.stdout.write(verify_cmd + "\0" + repo_spec + "\0")
+PY
+)
 
 if [[ -z "$verify_cmd" ]]; then
   echo "ERROR: No 'Verify:' line found in bead '$id'." >&2
@@ -192,11 +208,6 @@ elif [[ -n "$repo_spec" ]]; then
       run_dir="./${repo_name}"
     fi
   fi
-fi
-
-if [[ ! -f "${_verify_preflight_lib}/verify_preflight.py" ]]; then
-  echo "ERROR: verify_preflight.py not found under '${_verify_preflight_lib}'." >&2
-  exit 2
 fi
 
 preflight_rc=0

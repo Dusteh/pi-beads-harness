@@ -4,6 +4,12 @@ import os
 import re
 import sys
 
+_LIB_DIR = os.path.dirname(os.path.abspath(__file__))
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+
+import verify_preflight  # noqa: E402
+
 
 def load_arr(raw):
     i = raw.find("[")
@@ -86,7 +92,7 @@ def main():
             "parent_branch": parent,
             "parent_epic": epic,
             "target_files": field(desc, "Target files"),
-            "verify_cmd": field(desc, "Verify"),
+            "verify_cmd": verify_preflight.extract_verify_cmd(desc),
             "title": item.get("title") or "",
         }))
     else:
