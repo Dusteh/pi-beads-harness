@@ -10,6 +10,13 @@ for api_key_var in \
   fi
 done
 
+# Materialize a writable copy of settings.json from the read-only base mount so repo-declared
+# Pi packages/skills can be merged into this ephemeral container without touching host config.
+PI_AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+if [[ -f "${PI_AGENT_DIR}/settings.base.json" ]]; then
+  cp "${PI_AGENT_DIR}/settings.base.json" "${PI_AGENT_DIR}/settings.json"
+fi
+
 # Configure git identity for commits made inside the ephemeral container
 git config --global user.name "${GIT_AUTHOR_NAME:-Pi Agent}"
 git config --global user.email "${GIT_AUTHOR_EMAIL:-pi-agent@local}"
@@ -208,6 +215,13 @@ PY
         if compgen -G "./.pi/agents/*.md" >/dev/null 2>&1; then
           HAS_REPO_AGENTS=true
         fi
+        fi
+        # Hydrate repo-local skills (.pi/skills, .agents/skills) and repo-declared Pi packages (.pi/settings.json)
+        if [[ -f /usr/local/bin/lib/hydrate_repo_pi.py ]]; then
+          python3 /usr/local/bin/lib/hydrate_repo_pi.py \
+            --repo-dir "${bootstrap_repo}" \
+            --work-dir "." \
+            --settings "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json" || true
         fi
         # Per-repo harness model override via .pi-harness.json
         if [[ -f "${bootstrap_repo}/.pi-harness.json" ]]; then

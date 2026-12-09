@@ -76,7 +76,7 @@ services:
       - ./pi-agent/agents:/home/agent/.pi/agent/agents:ro
       - ./pi-agent/prompts:/home/agent/.pi/agent/prompts:ro
       - ./config/models.container.json:/home/agent/.pi/agent/models.json:ro
-      - ./config/settings.example.json:/home/agent/.pi/agent/settings.json:ro
+      - ./config/settings.example.json:/home/agent/.pi/agent/settings.base.json:ro
       - ./config/.pi-lsp.lua.json:/home/agent/work/.pi-lsp.json:ro
       # Persistent user-space mise toolchain cache shared across ephemeral agent containers
       - mise-data:/home/agent/.local/share/mise
