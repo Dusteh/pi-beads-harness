@@ -1,0 +1,221 @@
+"""Unit tests for tools/lib/orch_scope.py pure scope-filtering helpers."""
+
+from __future__ import annotations
+
+import copy
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools" / "lib"))
+
+import orch_scope
+
+
+def _extract_repo(desc: str) -> str:
+    for line in (desc or "").splitlines():
+        if line.startswith("Repo:"):
+            return line.split(":", 1)[1].strip().rstrip("/")
+    return ""
+
+
+def _issue(
+    iid: str,
+    *,
+    parent: str | None = None,
+    repo: str | None = None,
+    issue_type: str = "task",
+) -> dict[str, object]:
+    item: dict[str, object] = {
+        "id": iid,
+        "issue_type": issue_type,
+        "description": f"Repo: {repo}\n\nGoal: test" if repo else "Goal: test",
+    }
+    if parent is not None:
+        item["parent"] = parent
+    return item
+
+
+class MatchesEpicTest(unittest.TestCase):
+    def test_matches_parent_and_child_id_formats(self) -> None:
+        self.assertTrue(
+            orch_scope.matches_epic(_issue("gm-s5a.i.1", parent="gm-s5a"), "gm-s5a")
+        )
+        self.assertTrue(orch_scope.matches_epic(_issue("gm-s5a.i.1"), "gm-s5a"))
+        self.assertTrue(orch_scope.matches_epic(_issue("gm-s5a.b.1"), "gm-s5a"))
+        self.assertTrue(orch_scope.matches_epic(_issue("gm-s5a.c.1"), "gm-s5a"))
+        self.assertTrue(
+            orch_scope.matches_epic(_issue("standalone-1", parent="gm-s5a"), "gm-s5a")
+        )
+
+    def test_excludes_epic_itself_and_non_matching_siblings(self) -> None:
+        self.assertFalse(
+            orch_scope.matches_epic(
+                _issue("gm-s5a", issue_type="epic"),
+                "gm-s5a",
+            )
+        )
+        self.assertFalse(orch_scope.matches_epic(_issue("gm-s5a"), "gm-s5a"))
+        self.assertFalse(
+            orch_scope.matches_epic(
+                _issue("gm-s5a.sub", parent="gm-s5a", issue_type="epic"),
+                "gm-s5a",
+            )
+        )
+        # Prefix boundary: gm-s5a2 must NOT match gm-s5a
+        self.assertFalse(orch_scope.matches_epic(_issue("gm-s5a2.i.1"), "gm-s5a"))
+        self.assertFalse(orch_scope.matches_epic(_issue("other.i.1"), "gm-s5a"))
+
+    def test_empty_or_none_epic_id_returns_false(self) -> None:
+        child = _issue("gm-s5a.i.1", parent="gm-s5a")
+        self.assertFalse(orch_scope.matches_epic(child, ""))
+        self.assertFalse(orch_scope.matches_epic(child, "   "))
+        self.assertFalse(orch_scope.matches_epic(child, None))
+
+
+class MatchesRepoTest(unittest.TestCase):
+    def test_matches_normalized_owner_repo(self) -> None:
+        item = _issue("gm-s5a.i.1", repo="llm_org/pi-beads-harness/")
+        self.assertTrue(
+            orch_scope.matches_repo(item, "llm_org/pi-beads-harness", _extract_repo)
+        )
+        self.assertTrue(
+            orch_scope.matches_repo(
+                item, "  LLM_ORG/Pi-Beads-Harness.git/ ", _extract_repo
+            )
+        )
+        # Default extractor when extract_repo_fn is omitted
+        self.assertTrue(orch_scope.matches_repo(item, "llm_org/pi-beads-harness"))
+
+    def test_rejects_mismatch_missing_repo_or_empty_target(self) -> None:
+        item = _issue("gm-s5a.i.1", repo="llm_org/pi-beads-harness")
+        no_repo = _issue("gm-s5a.i.2")
+        self.assertFalse(
+            orch_scope.matches_repo(item, "llm_org/other-repo", _extract_repo)
+        )
+        self.assertFalse(
+            orch_scope.matches_repo(no_repo, "llm_org/pi-beads-harness", _extract_repo)
+        )
+        self.assertFalse(orch_scope.matches_repo(item, "", _extract_repo))
+        self.assertFalse(orch_scope.matches_repo(item, None, _extract_repo))
+
+
+class FilterCandidatesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.issues = [
+            _issue("gm-s5a", repo="llm_org/pi-beads-harness", issue_type="epic"),
+            _issue("gm-s5a.i.1", parent="gm-s5a", repo="llm_org/pi-beads-harness"),
+            _issue("gm-s5a.b.1", repo="llm_org/pi-beads-harness"),
+            _issue("gm-s5a.c.1", repo="llm_org/other-repo"),
+            _issue("gm-zzz.i.1", parent="gm-zzz", repo="llm_org/pi-beads-harness"),
+            _issue("gm-zzz.i.2", parent="gm-zzz", repo="llm_org/other-repo"),
+        ]
+
+    def test_none_and_empty_filters_pass_through_without_mutating(self) -> None:
+        snapshot = copy.deepcopy(self.issues)
+        out_none = orch_scope.filter_candidates(
+            self.issues, epic_id=None, repo=None, extract_repo_fn=_extract_repo
+        )
+        out_empty = orch_scope.filter_candidates(
+            self.issues, epic_id="  ", repo="", extract_repo_fn=_extract_repo
+        )
+        self.assertEqual([it["id"] for it in out_none], [it["id"] for it in self.issues])
+        self.assertEqual(
+            [it["id"] for it in out_empty], [it["id"] for it in self.issues]
+        )
+        self.assertIsNot(out_none, self.issues)
+        self.assertEqual(self.issues, snapshot)
+
+    def test_epic_only_filter(self) -> None:
+        filtered = orch_scope.filter_candidates(
+            self.issues, epic_id="gm-s5a", extract_repo_fn=_extract_repo
+        )
+        self.assertEqual(
+            [it["id"] for it in filtered],
+            ["gm-s5a.i.1", "gm-s5a.b.1", "gm-s5a.c.1"],
+        )
+
+    def test_repo_only_filter(self) -> None:
+        filtered = orch_scope.filter_candidates(
+            self.issues,
+            repo="llm_org/pi-beads-harness/",
+            extract_repo_fn=_extract_repo,
+        )
+        self.assertEqual(
+            [it["id"] for it in filtered],
+            ["gm-s5a", "gm-s5a.i.1", "gm-s5a.b.1", "gm-zzz.i.1"],
+        )
+
+    def test_combined_epic_and_repo_filter(self) -> None:
+        filtered = orch_scope.filter_candidates(
+            self.issues,
+            epic_id="gm-s5a",
+            repo="llm_org/pi-beads-harness",
+            extract_repo_fn=_extract_repo,
+        )
+        self.assertEqual(
+            [it["id"] for it in filtered],
+            ["gm-s5a.i.1", "gm-s5a.b.1"],
+        )
+
+    def test_no_matches_returns_empty_list(self) -> None:
+        filtered = orch_scope.filter_candidates(
+            self.issues,
+            epic_id="gm-nonexistent",
+            repo="llm_org/pi-beads-harness",
+            extract_repo_fn=_extract_repo,
+        )
+        self.assertEqual(filtered, [])
+
+
+class EpicMatchesScopeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.entry = {
+            "epic_id": "gm-s5a",
+            "title": "Scoping epic",
+            "repo": "llm_org/pi-beads-harness",
+            "local_dir": "pi-beads-harness",
+            "closed_children": 3,
+        }
+
+    def test_pass_through_when_unscoped(self) -> None:
+        self.assertTrue(orch_scope.epic_matches_scope(self.entry))
+        self.assertTrue(orch_scope.epic_matches_scope(self.entry, epic_id="", repo=" "))
+
+    def test_epic_only_repo_only_and_combined(self) -> None:
+        self.assertTrue(orch_scope.epic_matches_scope(self.entry, epic_id="gm-s5a"))
+        self.assertFalse(orch_scope.epic_matches_scope(self.entry, epic_id="gm-other"))
+        self.assertTrue(
+            orch_scope.epic_matches_scope(
+                self.entry, repo="LLM_ORG/pi-beads-harness.git"
+            )
+        )
+        self.assertFalse(
+            orch_scope.epic_matches_scope(self.entry, repo="llm_org/other-repo")
+        )
+        self.assertTrue(
+            orch_scope.epic_matches_scope(
+                self.entry, epic_id="gm-s5a", repo="llm_org/pi-beads-harness"
+            )
+        )
+        self.assertFalse(
+            orch_scope.epic_matches_scope(
+                self.entry, epic_id="gm-s5a", repo="llm_org/other-repo"
+            )
+        )
+
+    def test_invalid_or_missing_entry_and_missing_repo(self) -> None:
+        self.assertFalse(orch_scope.epic_matches_scope(None))
+        self.assertFalse(orch_scope.epic_matches_scope({}))
+        no_repo_entry = {"epic_id": "gm-s5a", "repo": ""}
+        self.assertTrue(orch_scope.epic_matches_scope(no_repo_entry, epic_id="gm-s5a"))
+        self.assertFalse(
+            orch_scope.epic_matches_scope(
+                no_repo_entry, repo="llm_org/pi-beads-harness"
+            )
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
