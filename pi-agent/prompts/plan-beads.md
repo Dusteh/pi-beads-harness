@@ -7,7 +7,7 @@ Plan the following goal as a `bd` epic with small, dependency-ordered child bead
 Goal: $@
 
 0. **Intake pull (deterministic when no goal text was passed):**
-   - If Goal is empty or references Forgejo intake issues, run `command -v forgejo-sync >/dev/null 2>&1 && forgejo-sync pull || true` (or `forgejo-sync pull --repo <owner/repo>` if a repo slug is known) BEFORE checking `bd list --label needs-plan` so pending Forgejo intake tickets are imported first.
+   - If Goal is empty or references Forgejo intake issues, run `if command -v forgejo-sync >/dev/null 2>&1; then forgejo-sync sync; fi` (or `forgejo-sync sync --repo <owner/repo>` if a repo slug is known) BEFORE checking `bd list --label needs-plan` so pending Forgejo intake tickets are imported first (fail fast and alert the user if Forgejo is unreachable).
 
 Rules for every child bead:
 - **Ticket ID pattern:** Follow `[prefix]-[bd ticket number].[i|b|c].[sub child number]` (`i` for issue/task, `b` for bug, `c` for chore — e.g. `cat-33.i.1`, `cat-33.b.1`, `cat-33.c.1`; parent epic needs no type suffix). Note: `bd create` rejects `--id` and `--parent` together—create with `--id <child-id>` first, then attach via `bd update <child-id> --parent <epic-id>`.
