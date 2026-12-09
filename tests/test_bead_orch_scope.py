@@ -466,7 +466,9 @@ class RunLoopPromptContractTest(unittest.TestCase):
         with mock.patch("shutil.which", return_value="/usr/local/bin/forgejo-sync"):
             res = run_next(fake, ["--repo", "org/target"])
         self.assertEqual(res["action"], "build")
-        self.assertEqual(fake.calls[0], ["forgejo-sync", "sync", "--repo", "org/target"])
+        self.assertEqual(
+            fake.calls[0], ["forgejo-sync", "sync", "--repo", "org/target"]
+        )
 
         fake_no = FakeBdState([issue])
         with mock.patch("shutil.which", return_value="/usr/local/bin/forgejo-sync"):
