@@ -70,12 +70,19 @@ services:
       - GROQ_API_KEY=${GROQ_API_KEY:-}
       - MISTRAL_API_KEY=${MISTRAL_API_KEY:-}
       - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
+      # Optional remote vLLM OpenAI-compatible server (materialized into models.json by entrypoint.sh when VLLM_BASE_URL is set)
+      - VLLM_BASE_URL=${VLLM_BASE_URL:-}
+      - VLLM_API_KEY=${VLLM_API_KEY:-}
+      - VLLM_MODEL=${VLLM_MODEL:-}
+      - VLLM_MODEL_NAME=${VLLM_MODEL_NAME:-}
+      - VLLM_CONTEXT_WINDOW=${VLLM_CONTEXT_WINDOW:-}
+      - VLLM_MAX_TOKENS=${VLLM_MAX_TOKENS:-}
     volumes:
       # Read-only harness rules & personas so the agent cannot tamper with its own guardrails
       - ./pi-agent/AGENTS.md:/home/agent/.pi/agent/AGENTS.md:ro
       - ./pi-agent/agents:/home/agent/.pi/agent/agents:ro
       - ./pi-agent/prompts:/home/agent/.pi/agent/prompts:ro
-      - ./config/models.container.json:/home/agent/.pi/agent/models.json:ro
+      - ./config/models.container.json:/home/agent/.pi/agent/models.base.json:ro
       - ./config/settings.example.json:/home/agent/.pi/agent/settings.base.json:ro
       - ./config/.pi-lsp.lua.json:/home/agent/work/.pi-lsp.json:ro
       # Persistent user-space mise toolchain cache shared across ephemeral agent containers

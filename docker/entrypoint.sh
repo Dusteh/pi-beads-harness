@@ -17,6 +17,69 @@ if [[ -f "${PI_AGENT_DIR}/settings.base.json" ]]; then
   cp "${PI_AGENT_DIR}/settings.base.json" "${PI_AGENT_DIR}/settings.json"
 fi
 
+# Materialize models.json from the read-only base mount and optionally register a remote vLLM
+# provider when VLLM_BASE_URL is configured in the container environment.
+if [[ -f "${PI_AGENT_DIR}/models.base.json" ]]; then
+  cp "${PI_AGENT_DIR}/models.base.json" "${PI_AGENT_DIR}/models.json"
+  if [[ -n "${VLLM_BASE_URL:-}" ]]; then
+    python3 - "${PI_AGENT_DIR}/models.json" <<'PY'
+import json, os, sys
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as f:
+    data = json.load(f)
+
+providers = data.setdefault("providers", {})
+model_id = os.environ.get("VLLM_MODEL", "").strip() or "google/gemma-4-31B-it"
+model_name = os.environ.get("VLLM_MODEL_NAME", "").strip() or f"{model_id} (Remote vLLM)"
+api_key = os.environ.get("VLLM_API_KEY", "").strip() or "EMPTY"
+base_url = os.environ["VLLM_BASE_URL"].strip()
+
+def parse_int(env_key: str, default: int) -> int:
+    raw = os.environ.get(env_key, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        sys.stderr.write(f"[entrypoint] WARNING: ignoring non-integer {env_key}={raw!r}; using {default}\n")
+        return default
+
+providers["vllm-remote"] = {
+    "name": "Remote vLLM",
+    "baseUrl": base_url,
+    "api": "openai-completions",
+    "apiKey": api_key,
+    "models": [
+        {
+            "id": model_id,
+            "name": model_name,
+            "reasoning": True,
+            "input": ["text", "image"],
+            "contextWindow": parse_int("VLLM_CONTEXT_WINDOW", 131072),
+            "maxTokens": parse_int("VLLM_MAX_TOKENS", 8192),
+            "cost": {
+                "input": 0,
+                "output": 0,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+            },
+            "compat": {
+                "supportsStore": False,
+                "supportsDeveloperRole": False,
+                "maxTokensField": "max_tokens",
+            },
+        }
+    ],
+}
+
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+PY
+  fi
+fi
+
 # Configure git identity for commits made inside the ephemeral container
 git config --global user.name "${GIT_AUTHOR_NAME:-Pi Agent}"
 git config --global user.email "${GIT_AUTHOR_EMAIL:-pi-agent@local}"
